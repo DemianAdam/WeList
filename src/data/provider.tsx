@@ -33,11 +33,12 @@ function CloudDataProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     adapter.setAuthState?.(isAuthenticated, isLoading);
   }, [adapter, isAuthenticated, isLoading]);
-  return <AdapterProvider adapter={adapter} children={children} />;
+  return <AdapterProvider adapter={adapter}>{children}</AdapterProvider>;
 }
 
 export function DataProvider({ children }: { children: ReactNode }) {
   const [adapter] = useState(() => (isDemo ? createMockAdapter() : null));
-  if (isDemo) return <AdapterProvider adapter={adapter!} children={children} />;
+  if (adapter)
+    return <AdapterProvider adapter={adapter}>{children}</AdapterProvider>;
   return <CloudDataProvider>{children}</CloudDataProvider>;
 }

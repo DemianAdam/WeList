@@ -121,6 +121,15 @@ export function evaluate(result, { latencyMs = 2000, deliveryMs = 2000 } = {}) {
     )
       failures.push(`${kind} p95 exceeds ${latencyMs}ms`);
   }
+  if (result.expectedCatalogSearches !== undefined) {
+    const searches = result.records.filter(
+      (record) => record.kind === "musicbrainz-search" && record.ok,
+    );
+    if (searches.length !== result.expectedCatalogSearches)
+      failures.push("Missing successful snapshot searches");
+    if (summarize(searches.map((record) => record.ms)).p95Ms > latencyMs)
+      failures.push(`Catalog search p95 exceeds ${latencyMs}ms`);
+  }
   if (
     result.expectedVotes !== undefined &&
     result.finalVotes !== result.expectedVotes

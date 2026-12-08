@@ -14,6 +14,8 @@ function read(): State {
   }
 }
 export function createMockAdapter(): Adapter {
+  const channel =
+    typeof BroadcastChannel === "function" ? new BroadcastChannel(KEY) : null;
   let guest = localStorage.getItem(GUEST);
   if (!guest) {
     guest = crypto.randomUUID();
@@ -173,12 +175,16 @@ export function createMockAdapter(): Adapter {
         if (![...ids].some((id) => key.startsWith(id)))
           delete state.participation[key];
       localStorage.setItem(KEY, JSON.stringify(state));
+      channel?.postMessage("updated");
       refresh();
       return result;
     });
   }
   refresh();
+  channel?.addEventListener("message", refresh);
   window.addEventListener("storage", refresh);
+  window.addEventListener("focus", refresh);
+  document.addEventListener("visibilitychange", refresh);
   window.addEventListener("online", refresh);
   window.addEventListener("offline", refresh);
   return {
@@ -224,7 +230,10 @@ export function createMockAdapter(): Adapter {
       };
     },
     dispose: () => {
+      channel?.close();
       window.removeEventListener("storage", refresh);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
       window.removeEventListener("online", refresh);
       window.removeEventListener("offline", refresh);
     },

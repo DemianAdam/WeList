@@ -7,7 +7,9 @@ export const tables = {
     clicks: v.array(v.number()),
     unlocked: v.boolean(),
     used: v.number(),
+    metricsCounted: v.optional(v.boolean()),
   })
     .index("event_guest", ["eventId", "guestId"])
+    .index("read_model", ["metricsCounted"])
     .index("event", ["eventId"]),
 };

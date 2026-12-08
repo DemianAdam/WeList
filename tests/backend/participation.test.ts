@@ -66,3 +66,41 @@ it("requires both visits and explicit confirmation", async () => {
     ).unlocked,
   ).toBe(true);
 });
+it("validates profile indices before creating participation and repairs legacy extra clicks", async () => {
+  const { t, admin, eventId } = await setup();
+  const gate = (profile: number) =>
+    t.mutation(api.participation.mutations.updateGate, {
+      token: "guest",
+      eventId,
+      profile,
+      confirm: false,
+    });
+  expect(await gate(0.5)).toEqual({
+    ok: false,
+    error: { code: "INVALID_PROFILE" },
+  });
+  expect(
+    (await admin.query(api.events.queries.dashboard, {}))?.metrics.participants,
+  ).toBe(0);
+  await gate(0);
+  await t.run(async (ctx) => {
+    const row = await ctx.db.query("participation").first();
+    await ctx.db.patch(row!._id, { clicks: [0, 0.5] });
+  });
+  await gate(1);
+  expect(
+    await t.mutation(api.participation.mutations.updateGate, {
+      token: "guest",
+      eventId,
+      confirm: true,
+    }),
+  ).toMatchObject({ ok: true });
+  const data = await t.query(api.participation.queries.participation, {
+    token: "guest",
+    eventId,
+  });
+  expect(data.clicks).toEqual([0, 1]);
+  expect(
+    (await admin.query(api.events.queries.dashboard, {}))?.metrics,
+  ).toMatchObject({ participants: 1, profileClicks: [1, 1], unlocked: 1 });
+});

@@ -233,3 +233,69 @@ it("handles 100 simulated guests in batches of 20 without losing votes", async (
     Math.round(performance.now() - started),
   );
 });
+it("paginates above 1,000 requests with oldest-first ties and keeps ended rankings private", async () => {
+  const { t, admin, eventId } = await setup();
+  await t.run(async (ctx) => {
+    const guest = await ctx.db.query("sessions").first();
+    for (let i = 0; i < 1005; i++) {
+      const votes = i === 1004 ? 2 : 1;
+      await ctx.db.insert("requests", {
+        eventId,
+        creator: guest!._id,
+        trackId: `track-${i}`,
+        title: `Track ${i}`,
+        artist: "Artist",
+        searchText: `track ${i} artist`,
+        votes,
+        rankScore: -votes,
+        archived: false,
+      });
+    }
+  });
+  const opts = { cursor: null, numItems: 100 };
+  const tracks: string[] = [];
+  let cursor: string | null = null;
+  do {
+    const page: {
+      page: { trackId: string }[];
+      isDone: boolean;
+      continueCursor: string;
+    } = await t.query(api.requests.queries.leaderboardPage, {
+      eventId,
+      paginationOpts: { ...opts, cursor },
+    });
+    tracks.push(...page.page.map((track) => track.trackId));
+    cursor = page.isDone ? null : page.continueCursor;
+  } while (cursor);
+  expect(tracks).toHaveLength(1005);
+  expect(new Set(tracks).size).toBe(1005);
+  expect(tracks.slice(0, 3)).toEqual(["track-1004", "track-0", "track-1"]);
+  await admin.mutation(api.events.mutations.endEvent, { eventId });
+  expect(
+    (
+      await t.query(api.requests.queries.leaderboardPage, {
+        eventId,
+        paginationOpts: opts,
+      })
+    ).page,
+  ).toEqual([]);
+  expect(
+    await t.query(api.requests.queries.leaderboard, { eventId, limit: 50 }),
+  ).toEqual([]);
+  await expect(
+    t.query(api.requests.queries.boothRequests, {
+      eventId,
+      archived: false,
+      paginationOpts: opts,
+    }),
+  ).rejects.toThrow();
+  expect(
+    (
+      await admin.query(api.requests.queries.boothRequests, {
+        eventId,
+        archived: false,
+        paginationOpts: opts,
+      })
+    ).page,
+  ).toHaveLength(100);
+});

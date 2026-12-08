@@ -6,6 +6,7 @@ export const tables = {
     token: v.optional(v.string()),
     expiresAt: v.number(),
     blockedUntil: v.number(),
+    unavailable: v.optional(v.boolean()),
     quotaStatus: v.optional(
       v.union(v.literal("paused"), v.literal("armed"), v.literal("probing")),
     ),

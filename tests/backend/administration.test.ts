@@ -4,14 +4,18 @@ import { setup, createBackend } from "../support/backend";
 it("only permits the explicitly authorized identity, even if another user is authenticated", async () => {
   const { t, admin, eventId } = await setup();
   expect(await admin.query(api.events.queries.dashboard, {})).not.toBeNull();
-  const otherId = await t.run((ctx) =>
-    ctx.db.insert("users", { email: "other@example.test" }),
-  );
-  await expect(
-    t
-      .withIdentity({ subject: otherId + "|session" })
-      .query(api.events.queries.dashboard, {}),
-  ).rejects.toThrow();
+  const { otherId, sessionId } = await t.run(async (ctx) => {
+    const otherId = await ctx.db.insert("users", {
+      email: "other@example.test",
+    });
+    const sessionId = await ctx.db.insert("authSessions", {
+      userId: otherId,
+      expirationTime: Date.now() + 3600000,
+    });
+    return { otherId, sessionId };
+  });
+  const other = t.withIdentity({ subject: `${otherId}|${sessionId}` });
+  await expect(other.query(api.events.queries.dashboard, {})).rejects.toThrow();
   await expect(
     t.mutation(api.events.mutations.endEvent, { eventId }),
   ).rejects.toThrow();
@@ -20,11 +24,9 @@ it("only permits the explicitly authorized identity, even if another user is aut
   await t.mutation(internal.operations.provision.authorize, {
     userId: otherId,
   });
-  expect(
-    await t
-      .withIdentity({ subject: otherId + "|session" })
-      .query(api.events.queries.dashboard, {}),
-  ).not.toBeNull();
+  expect(await other.query(api.events.queries.dashboard, {})).not.toBeNull();
+  await t.run((ctx) => ctx.db.delete(sessionId));
+  await expect(other.query(api.events.queries.dashboard, {})).rejects.toThrow();
 });
 
 it("provisions and reprovisions the DJ account while public signup is disabled", async () => {

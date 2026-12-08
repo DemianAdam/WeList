@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { trackFields } from "../validators";
+import { catalogProvider, trackFields } from "../validators";
 export const searchPermitArgs = v.object({
   token: v.string(),
   eventId: v.id("events"),
@@ -12,10 +12,12 @@ export const searchLeaseArgs = v.object({
   key: v.string(),
   owner: v.string(),
   eventId: v.optional(v.id("events")),
+  catalog: v.optional(catalogProvider),
 });
 export const releaseSearchLeaseArgs = v.object({
   key: v.string(),
   owner: v.string(),
+  catalog: v.optional(catalogProvider),
 });
 export const cacheSearchArgs = v.object({
   key: v.string(),

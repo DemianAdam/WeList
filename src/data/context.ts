@@ -12,6 +12,5 @@ export function useData() {
     getParticipation: adapter.getParticipation,
     localSearch: adapter.localSearch,
     search: adapter.search,
-    loadMore: adapter.loadMore,
   };
 }

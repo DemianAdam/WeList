@@ -5,7 +5,8 @@ import type {
 import { ConvexError, type Infer } from "convex/values";
 import { internal } from "../_generated/api";
 import type { QueryCtx, MutationCtx } from "../_generated/server";
-import { live } from "./access";
+import { current, live } from "./access";
+import { emptyMetrics, metricShards } from "./metrics";
 import { requireAdmin } from "../platform/authorization";
 import { success, failure } from "../contracts/results";
 import type {
@@ -18,46 +19,39 @@ export async function currentEvent(
   ctx: QueryCtx,
   _args: Infer<typeof currentEventArgs>,
 ) {
-  const venue = await ctx.db
-    .query("venue")
-    .withIndex("key", (q) => q.eq("key", "pilot"))
-    .unique();
-  return venue?.current ? await ctx.db.get(venue.current) : null;
+  return await current(ctx);
 }
 
 export async function dashboard(
   ctx: QueryCtx,
-  _args: Infer<typeof dashboardArgs>,
+  { eventId, includeRequests = true }: Infer<typeof dashboardArgs>,
 ) {
   await requireAdmin(ctx);
-  const venue = await ctx.db
-    .query("venue")
-    .withIndex("key", (q) => q.eq("key", "pilot"))
-    .unique();
-  if (!venue?.current) return null;
-  const event = await ctx.db.get(venue.current);
-  const requests = await ctx.db
-    .query("requests")
-    .withIndex("event", (q) => q.eq("eventId", venue.current!))
-    .collect();
-  const people = await ctx.db
-    .query("participation")
-    .withIndex("event", (q) => q.eq("eventId", venue.current!))
-    .collect();
-  return {
-    event,
-    requests,
-    metrics: {
-      participants: people.length,
-      profileClicks: [0, 1].map(
-        (i) => people.filter((p) => p.clicks.includes(i)).length,
-      ),
-      unlocked: people.filter((p) => p.unlocked).length,
-      exhausted: people.filter((p) => p.used === 3).length,
-      votes: people.reduce((n, p) => n + p.used, 0),
-      requests: requests.length,
-    },
-  };
+  const event = eventId ? await ctx.db.get(eventId) : await current(ctx);
+  if (!event) return null;
+  const shards = await ctx.db
+    .query("eventMetrics")
+    .withIndex("event_shard", (q) => q.eq("eventId", event._id))
+    .take(metricShards);
+  const metrics = emptyMetrics();
+  metrics.profileClicks = event.profiles.map(() => 0);
+  for (const shard of shards) {
+    metrics.participants += shard.participants;
+    metrics.profileClicks = metrics.profileClicks.map(
+      (n, index) => n + shard.profileClicks[index],
+    );
+    metrics.unlocked += shard.unlocked;
+    metrics.exhausted += shard.exhausted;
+    metrics.votes += shard.votes;
+    metrics.requests += shard.requests;
+  }
+  const requests = includeRequests
+    ? await ctx.db
+        .query("requests")
+        .withIndex("event", (q) => q.eq("eventId", event._id))
+        .take(100)
+    : [];
+  return { event, metrics, requests };
 }
 
 export async function startEvent(

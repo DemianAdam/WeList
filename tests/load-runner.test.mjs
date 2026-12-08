@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
+import { matchMusicBrainzRecording } from "../scripts/catalog-matching.mjs";
 import {
   assertStaging,
   bounded,
@@ -10,6 +11,23 @@ import {
   requireOk,
   summarize,
 } from "../scripts/load-core.mjs";
+
+it("prefers the full credit and leaves same-credit versions for review", () => {
+  const fixture = { title: "Aprenderás A Llorar", artist: "Los Palmeras" };
+  const track = { ...fixture, trackId: "musicbrainz:original" };
+  const duet = { ...track, artist: "Los Palmeras & Los Nocheros" };
+  const alternate = { ...track, trackId: "musicbrainz:alternate" };
+  expect(matchMusicBrainzRecording([duet, track], fixture)).toEqual(track);
+  expect(
+    matchMusicBrainzRecording([track, alternate], fixture),
+  ).toBeUndefined();
+  expect(
+    matchMusicBrainzRecording([track, alternate], {
+      ...fixture,
+      reviewedRecordingTrackId: alternate.trackId,
+    }),
+  ).toEqual(alternate);
+});
 
 const valid = () => ({
   records: [{ kind: "session", ok: true, ms: 100 }],
@@ -133,6 +151,17 @@ describe("load runner acceptance", () => {
       }),
     ).toContain("session p95 exceeds 2000ms");
     expect(evaluate(valid())).toEqual([]);
+  });
+  it("requires all planned snapshot searches within the p95 target", () => {
+    const result = { ...valid(), expectedCatalogSearches: 2 };
+    expect(evaluate(result)).toContain("Missing successful snapshot searches");
+    result.records.push(
+      { kind: "musicbrainz-search", ok: true, ms: 1500 },
+      { kind: "musicbrainz-search", ok: true, ms: 2100 },
+    );
+    expect(evaluate(result)).toEqual(["Catalog search p95 exceeds 2000ms"]);
+    result.records.at(-1).ms = 2000;
+    expect(evaluate(result)).toEqual([]);
   });
   it("counts coalesced updates once per client and checkpoint", () => {
     const seen = new Set(),
