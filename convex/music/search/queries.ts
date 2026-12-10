@@ -8,6 +8,7 @@ import {
   cachedSongSearch as cachedSongSearchHandler,
   visibleProviderTracks as visibleProviderTracksHandler,
   localSearch as localSearchHandler,
+  localResults as localResultsHandler,
 } from "./lookup";
 export const cachedSongSearch = internalQuery({
   args: cachedSongSearchArgs,
@@ -22,4 +23,9 @@ export const visibleProviderTracks = internalQuery({
 export const localSearch = internalQuery({
   args: localSearchArgs,
   handler: localSearchHandler,
+});
+
+export const localResults = internalQuery({
+  args: localSearchArgs,
+  handler: localResultsHandler,
 });

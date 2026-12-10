@@ -1,10 +1,15 @@
-import { internalMutation } from "../../_generated/server";
+import { internalMutation, mutation } from "../../_generated/server";
+import type { SearchResult } from "../../contracts/music";
+import { failure, success } from "../../contracts/results";
+import { localResults } from "./lookup";
+import { normalizeTerm } from "./normalization";
 import {
   searchPermitArgs,
   localSearchPermitArgs,
   searchLeaseArgs,
   releaseSearchLeaseArgs,
   cacheSearchArgs,
+  localActionArgs,
 } from "./validators";
 import {
   searchPermit as searchPermitHandler,
@@ -23,6 +28,21 @@ export const searchPermit = internalMutation({
 export const localSearchPermit = internalMutation({
   args: localSearchPermitArgs,
   handler: localSearchPermitHandler,
+});
+
+export const localSearch = mutation({
+  args: localActionArgs,
+  handler: async (ctx, { token, eventId, term }): Promise<SearchResult> => {
+    const key = normalizeTerm(term);
+    if (key.length < 2 || key.length > 100)
+      return success({ tracks: [], source: "local" });
+    const permit = await localSearchPermitHandler(ctx, { token, eventId });
+    if (permit.error) return failure(permit.error);
+    return success({
+      tracks: await localResults(ctx, { eventId, term: key }),
+      source: "local",
+    });
+  },
 });
 
 export const searchLease = internalMutation({

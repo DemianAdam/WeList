@@ -2,7 +2,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 import { digest } from "../platform/hashing";
 
-export const metricShards = 64;
+export const metricShards = 256;
 export const emptyMetrics = () => ({
   participants: 0,
   profileClicks: [0, 0],
@@ -22,6 +22,8 @@ export async function addEventMetrics(
   before: Participation | null,
   requests = 0,
 ) {
+  // Readers sum all shards. Existing contributions can stay in their old
+  // shards while new deltas use the expanded range.
   const shard = parseInt(digest(guestId).slice(0, 4), 16) % metricShards;
   const row = await ctx.db
     .query("eventMetrics")

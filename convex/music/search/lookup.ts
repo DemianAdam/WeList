@@ -3,6 +3,7 @@ import type { QueryCtx } from "../../_generated/server";
 import { live } from "../../events/access";
 import { findRequest, requestTrack } from "../../requests/model";
 import { catalogConfig, catalogOfTrack, visibleArtwork } from "../catalog";
+import { uniqueTracks } from "./normalization";
 import type {
   cachedSongSearchArgs,
   visibleProviderTracksArgs,
@@ -81,4 +82,15 @@ export async function localSearch(
     )
     .take(10);
   return rows.map(requestTrack);
+}
+
+export async function localResults(
+  ctx: QueryCtx,
+  args: Infer<typeof localSearchArgs>,
+) {
+  const [requested, cached] = await Promise.all([
+    localSearch(ctx, args),
+    cachedSongSearch(ctx, args),
+  ]);
+  return uniqueTracks([...requested, ...cached]);
 }

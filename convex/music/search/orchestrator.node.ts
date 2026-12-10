@@ -13,7 +13,7 @@ import { searchMassiveMusic } from "../massivemusic.node";
 import { musicBrainzTimeoutMs, searchMusicBrainz } from "../musicbrainz.node";
 import { normalizeTerm, uniqueTracks } from "./normalization";
 import type { Infer } from "convex/values";
-import { internal } from "../../_generated/api";
+import { api, internal } from "../../_generated/api";
 import type { ActionCtx } from "../../_generated/server";
 import { success, failure } from "../../contracts/results";
 import type { localActionArgs, searchArgs } from "./validators";
@@ -21,37 +21,10 @@ export async function localSearch(
   ctx: ActionCtx,
   { token, eventId, term }: Infer<typeof localActionArgs>,
 ): Promise<SearchResult> {
-  const key = normalizeTerm(term);
-  if (key.length < 2 || key.length > 100)
-    return success({ tracks: [], source: "local" });
-  const permit = await ctx.runMutation(
-    internal.music.search.mutations.localSearchPermit,
-    {
-      token,
-      eventId,
-    },
-  );
-  if (permit.error) return failure(permit.error);
-  const requested = await ctx.runQuery(
-    internal.music.search.queries.localSearch,
-    {
-      eventId,
-      term: key,
-    },
-  );
-  const cached = await ctx.runQuery(
-    internal.music.search.queries.cachedSongSearch,
-    {
-      eventId,
-      term: key,
-    },
-  );
-  console.log(cached.length ? "song_cache_hit" : "song_cache_miss");
-  if (cached.some((track) => track.provider === "musicbrainz"))
-    musicBrainzMetric("event_cache_hit");
-  return success({
-    tracks: uniqueTracks([...requested, ...cached]),
-    source: "local",
+  return ctx.runMutation(api.music.search.mutations.localSearch, {
+    token,
+    eventId,
+    term,
   });
 }
 
@@ -70,25 +43,10 @@ export async function search(
     },
   );
   if (permit.error) return failure(permit.error);
-  const requested = await ctx.runQuery(
-    internal.music.search.queries.localSearch,
-    {
-      eventId,
-      term: normalized,
-    },
-  );
-  const cached = await ctx.runQuery(
-    internal.music.search.queries.cachedSongSearch,
-    {
-      eventId,
-      term: normalized,
-    },
-  );
-  console.log(cached.length ? "song_cache_hit" : "song_cache_miss");
-  const local = uniqueTracks([
-    ...requested,
-    ...cached.filter((t) => !requested.some((r) => r.trackId === t.trackId)),
-  ]);
+  const local = await ctx.runQuery(internal.music.search.queries.localResults, {
+    eventId,
+    term: normalized,
+  });
   const config = catalogConfig();
   if (local.length >= 5 && !force) {
     console.log("song_cache_threshold_hit");
@@ -149,6 +107,7 @@ export async function search(
     return degraded(local, "SEARCH_UNAVAILABLE");
   }
   const started = Date.now();
+  let saved = false;
   try {
     let token = acquired.provider?.token;
     let expiresAt = acquired.provider?.expiresAt ?? 0;
@@ -198,22 +157,24 @@ export async function search(
       return degraded(local, "SEARCH_UNAVAILABLE");
     }
     const tracks = response.tracks;
-    const saved = await ctx.runMutation(
-      internal.music.search.mutations.cacheSearch,
-      {
-        key,
-        owner,
-        eventId,
-        tracks,
-      },
-    );
-    if (!saved) return degraded(local, "SEARCH_UNAVAILABLE");
-    await ctx.runMutation(internal.music.spotify.mutations.setQuota, {
+    saved = await ctx.runMutation(internal.music.search.mutations.cacheSearch, {
+      key,
       owner,
-      catalog,
-      exhausted: false,
-      unavailable: false,
+      eventId,
+      tracks,
     });
+    if (!saved) return degraded(local, "SEARCH_UNAVAILABLE");
+    if (
+      catalog !== "musicbrainz" ||
+      acquired.provider?.unavailable ||
+      acquired.provider?.quotaStatus === "probing"
+    )
+      await ctx.runMutation(internal.music.spotify.mutations.setQuota, {
+        owner,
+        catalog,
+        exhausted: false,
+        unavailable: false,
+      });
     return await merge(tracks, catalog);
   } catch {
     console.warn("catalog_search_failure", catalog);
@@ -234,11 +195,15 @@ export async function search(
     });
     return degraded(local, "SEARCH_UNAVAILABLE");
   } finally {
-    await ctx.runMutation(internal.music.search.mutations.releaseSearchLease, {
-      key,
-      owner,
-      catalog,
-    });
+    if (!saved || acquired.provider?.quotaStatus === "probing")
+      await ctx.runMutation(
+        internal.music.search.mutations.releaseSearchLease,
+        {
+          key,
+          owner,
+          catalog,
+        },
+      );
   }
 }
 

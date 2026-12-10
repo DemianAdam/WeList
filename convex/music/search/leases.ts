@@ -49,6 +49,12 @@ export async function searchLease(
         rate: config.rpm,
         period: MINUTE,
         capacity: config.burst,
+        // Keep the hosted provider's quota exact. Snapshot requests share a
+        // larger budget and otherwise serialize on one component document.
+        shards:
+          config.source === "snapshot"
+            ? Math.min(16, config.rpm, config.burst)
+            : 1,
       },
     });
     if (!(await limiter.limit(ctx, "musicbrainzSearch")).ok)

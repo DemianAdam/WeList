@@ -394,7 +394,14 @@ async function run(scenario, repeat) {
             ),
           ).data;
           if (data.source !== "musicbrainz" || data.warning)
-            throw Error("Expected an uncached MusicBrainz response");
+            throw Object.assign(
+              Error("Expected an uncached MusicBrainz response"),
+              {
+                data: {
+                  code: data.warning?.code ?? "UNEXPECTED_SEARCH_SOURCE",
+                },
+              },
+            );
         });
       } catch {
         // The measurement records the failure and the run still checks votes.
@@ -425,8 +432,8 @@ async function run(scenario, repeat) {
       Promise.allSettled(
         clients.map((client, i) =>
           measure(result.records, "cached-search", async () => {
-            const response = await client.action(
-              api.music.search.actions.localSearch,
+            const response = await client.mutation(
+              api.music.search.mutations.localSearch,
               {
                 token: tokens[i],
                 eventId: event._id,
@@ -438,7 +445,13 @@ async function run(scenario, repeat) {
               response.data.warning ||
               !response.data.tracks.length
             )
-              throw Error("Cached search failed");
+              throw Object.assign(Error("Cached search failed"), {
+                data: response.ok
+                  ? {
+                      code: response.data.warning?.code ?? "EMPTY_LOCAL_SEARCH",
+                    }
+                  : response.error,
+              });
           }),
         ),
       );

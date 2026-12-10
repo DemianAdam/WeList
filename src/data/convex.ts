@@ -392,11 +392,16 @@ export function createConvexAdapter(
     },
     localSearch: async (eventId, term) => {
       await ensureGuest();
-      const result = await guestAction(api.music.search.actions.localSearch, {
-        token,
-        eventId,
-        term,
-      });
+      const checkedToken = token;
+      const result = await client
+        .mutation(api.music.search.mutations.localSearch, {
+          token: checkedToken,
+          eventId: eventId as Id<"events">,
+          term,
+        })
+        .catch((error: unknown) => {
+          throw guestError(error, checkedToken);
+        });
       return {
         tracks: (result.ok ? result.data.tracks : []).map(toTrack),
         error: (!result.ok ? result.error.code : result.data.warning?.code)
