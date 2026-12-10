@@ -1,5 +1,6 @@
 "use node";
 import type { TrackMetadata } from "../validators";
+import type { ProviderSearch } from "../../contracts/music";
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw Error("INVALID_SPOTIFY_RESPONSE");
@@ -43,18 +44,14 @@ export async function getAccessToken(
   };
 }
 
-export type SpotifySearch =
-  | { kind: "success"; tracks: TrackMetadata[] }
-  | { kind: "quota" }
-  | { kind: "cooldown"; retryAfterMs: number };
-
 export async function searchTracks(
   token: string,
   term: string,
-): Promise<SpotifySearch> {
+  market: string,
+): Promise<ProviderSearch> {
   const response = await fetch(
     "https://api.spotify.com/v1/search?" +
-      new URLSearchParams({ q: term, type: "track", limit: "10" }),
+      new URLSearchParams({ q: term, type: "track", limit: "10", market }),
     {
       headers: { Authorization: "Bearer " + token },
       signal: AbortSignal.timeout(10000),
@@ -85,7 +82,8 @@ export async function searchTracks(
       const images = array(object(track.album).images);
       const lastImage = images.at(-1);
       return {
-        trackId: string(track.id),
+        trackId: "spotify:" + string(track.id),
+        provider: "spotify",
         title: string(track.name),
         artist: array(track.artists)
           .map((artist) => string(object(artist).name))

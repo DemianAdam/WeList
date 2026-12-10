@@ -1,4 +1,13 @@
 import { test, expect } from "@playwright/test";
+
+test.beforeEach(async ({ context }) => {
+  await context.route("https://www.instagram.com/**", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: "<!doctype html><title>Perfil de prueba</title>",
+    }),
+  );
+});
 test("one-profile event can retry a failed Instagram visit", async ({
   page,
 }) => {
@@ -277,6 +286,10 @@ test("ending an event cancels the pending vote", async ({ page, context }) => {
     .getByRole("button", { name: "Terminar evento", exact: true })
     .click();
   await booth.getByRole("button", { name: "Sí, terminar evento" }).click();
+  await expect(
+    booth.getByRole("heading", { name: "Prepara la próxima noche" }),
+  ).toBeVisible();
+  await page.bringToFront();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(
     page.getByText("El evento terminó o cambió. Tu voto pendiente se canceló."),
@@ -323,6 +336,9 @@ test("DJ login, archive, undo, end and start event", async ({ page }) => {
   await page.goto("/dj-booth");
   await page.getByLabel("Contraseña", { exact: true }).fill("welist-demo");
   await page.getByRole("button", { name: "Entrar a la cabina" }).click();
+  const qr = page.locator("#venue-qr");
+  await expect(qr).toBeVisible();
+  const qrMarkup = await qr.innerHTML();
   await page.getByRole("button", { name: "Quitar Blinding Lights" }).click();
   await expect(
     page.getByRole("button", { name: "Quitar Blinding Lights" }),
@@ -344,7 +360,7 @@ test("DJ login, archive, undo, end and start event", async ({ page }) => {
   await expect(
     page.getByText("Viernes en WeList", { exact: true }),
   ).toBeVisible();
-  await expect(page.locator("#venue-qr")).toBeVisible();
+  await expect(qr).toHaveJSProperty("innerHTML", qrMarkup);
   await page.screenshot({
     path: "test-results/booth-mobile.png",
     fullPage: true,
@@ -453,4 +469,33 @@ test("guest controls stay usable on a narrow screen", async ({ page }) => {
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBe(true);
+});
+test("a later unconfirmed vote can be checked and retried after reload", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Votar Blinding Lights" }).click();
+  await page.getByRole("link", { name: "@welist.dj" }).click();
+  await page.getByRole("link", { name: "@welist.club" }).click();
+  await page.getByRole("button", { name: "Continuar", exact: true }).click();
+  await expect(page.getByText("Te quedan 2 de 3 votos")).toBeVisible();
+  await page.evaluate(() => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (
+        key === "welist-demo-v2" &&
+        value.includes('"votes":["demo-1","demo-2"]')
+      )
+        throw Error("write failed");
+      original.call(this, key, value);
+    };
+  });
+  await page.getByRole("button", { name: "Votar Levitating" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Tu voto pendiente" }),
+  ).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: "Comprobar voto" }).click();
+  await page.getByRole("button", { name: "Reintentar voto" }).click();
+  await expect(page.getByText("Te quedan 1 de 3 votos")).toBeVisible();
 });

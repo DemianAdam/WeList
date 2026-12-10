@@ -1,5 +1,5 @@
 import type { Result } from "../../convex/contracts/results";
-import type { FunctionReference } from "convex/server";
+import { getFunctionName, type FunctionReference } from "convex/server";
 import { api, internal } from "../../convex/_generated/api";
 import { test, expect } from "@playwright/test";
 import { ConvexHttpClient } from "convex/browser";
@@ -42,6 +42,9 @@ test("a delayed registration response recovers without duplicating the vote budg
   let delayed = false;
   let delivered = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const registerSessionPath = getFunctionName(
+    api.sessions.mutations.registerSession,
+  );
   await page.routeWebSocket(
     (socketUrl) => socketUrl.hostname === new URL(url!).hostname,
     (socket) => {
@@ -50,7 +53,7 @@ test("a delayed registration response recovers without duplicating the vote budg
         const frame = JSON.parse(String(message));
         if (
           frame.type === "Mutation" &&
-          frame.udfPath === api.sessions.mutations.registerSession
+          frame.udfPath === registerSessionPath
         ) {
           registrations++;
           const credential = frame.args?.[0]?.bootstrapToken;

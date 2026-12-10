@@ -26,10 +26,34 @@ const messages: Record<string, string> = {
   EVENT_CLOSED: "El evento terminó. Tu voto no se registró.",
   SESSION_EXPIRED: "Tu sesión venció. Vuelve a participar.",
   SEARCH_UNAVAILABLE: "Búsqueda no disponible. Inténtalo en un momento.",
-  SEARCH_NOT_CONFIGURED: "Spotify aún no está configurado.",
+  SEARCH_NOT_CONFIGURED: "La búsqueda en el catálogo aún no está configurada.",
   QUOTA_EXCEEDED:
-    "La búsqueda de Spotify alcanzó su límite. Puedes votar canciones disponibles.",
+    "La búsqueda en el catálogo alcanzó su límite. Puedes votar canciones disponibles.",
 };
+type RawTrack = {
+  trackId: string;
+  _id?: string;
+  title: string;
+  artist: string;
+  votes?: number;
+  archived?: boolean;
+  removedAt?: number;
+  artwork?: string;
+  url?: string;
+  provider?: Track["provider"];
+};
+export const toTrack = (t: RawTrack): Track => ({
+  id: t.trackId,
+  requestId: t._id,
+  title: t.title,
+  artist: t.artist,
+  votes: t.votes ?? 0,
+  archived: t.archived ? (t.removedAt ?? 1) : undefined,
+  artwork: t.artwork,
+  url: t.url,
+  provider: t.provider,
+});
+
 export function createConvexAdapter(
   url: string,
   auth: ConvexAuthBridge,
@@ -88,7 +112,6 @@ export function createConvexAdapter(
   let admin = false;
   let authenticated = false;
   let eventId = "";
-  let visibleLimit = 50;
   async function ensureGuest() {
     await guest.ensure();
     if (token !== guest.getToken()) {
@@ -150,47 +173,10 @@ export function createConvexAdapter(
       throw guestError(error, String(args.token ?? ""));
     }
   }
-  type RawTrack = {
-    trackId: string;
-    _id?: string;
-    title: string;
-    artist: string;
-    votes?: number;
-    archived?: boolean;
-    removedAt?: number;
-    artwork?: string;
-    url?: string;
-  };
-  const track = (t: RawTrack): Track => ({
-    id: t.trackId,
-    requestId: t._id,
-    title: t.title,
-    artist: t.artist,
-    votes: t.votes ?? 0,
-    archived: t.archived ? (t.removedAt ?? 1) : undefined,
-    artwork: t.artwork,
-    url: t.url,
-  });
   function watch() {
     if (disposed) return;
     children.forEach((fn) => fn());
     children = [];
-    if (eventId && !admin)
-      children.push(
-        client.onUpdate(
-          api.requests.queries.leaderboard,
-          { eventId, limit: visibleLimit },
-          (rows: any[]) => {
-            if (snapshot.event) {
-              snapshot = {
-                ...snapshot,
-                event: { ...snapshot.event, tracks: rows.map(track) },
-              };
-              emit();
-            }
-          },
-        ),
-      );
     if (token && eventId) {
       const watchedToken = token;
       children.push(
@@ -202,7 +188,7 @@ export function createConvexAdapter(
               ...snapshot,
               participation: {
                 ...p,
-                votedTracks: (p.votedTracks ?? []).map(track),
+                votedTracks: (p.votedTracks ?? []).map(toTrack),
               },
             };
             emit();
@@ -224,7 +210,7 @@ export function createConvexAdapter(
             emit();
           },
           () => {
-            snapshot = { ...snapshot, providerQuota: "ok" };
+            snapshot = { ...snapshot, providerQuota: "unavailable" };
             emit();
           },
         ),
@@ -233,7 +219,7 @@ export function createConvexAdapter(
       children.push(
         client.onUpdate(
           api.events.queries.dashboard,
-          {},
+          { includeRequests: false },
           (data: any) => {
             const newlyAuthorized = !admin;
             admin = true;
@@ -249,7 +235,7 @@ export function createConvexAdapter(
                     name: data.event.name,
                     profiles: data.event.profiles,
                     live: data.event.status === "live",
-                    tracks: data.requests.map(track),
+                    tracks: [],
                   }
                 : snapshot.event,
             };
@@ -298,7 +284,7 @@ export function createConvexAdapter(
       emit();
     },
     () => {
-      snapshot = { ...snapshot, loading: false, connected: false };
+      snapshot = { ...snapshot, loading: false, eventUnavailable: true };
       emit();
     },
   );
@@ -336,7 +322,7 @@ export function createConvexAdapter(
     }
     if (c.kind === "retryProvider") {
       await adminMutation(api.music.spotify.mutations.retryProvider, {});
-      return "Se comprobará Spotify en la próxima búsqueda.";
+      return "Se comprobará el catálogo en la próxima búsqueda.";
     }
     if (c.kind === "end") {
       await adminMutation(api.events.mutations.endEvent, {
@@ -345,11 +331,10 @@ export function createConvexAdapter(
       return "Evento terminado.";
     }
     if (c.kind === "archive") {
-      const request = snapshot.event?.tracks.find((t) => t.id === c.trackId);
-      if (!request?.requestId) throw Error("Canción no encontrada.");
+      if (!c.requestId) throw Error("Canción no encontrada.");
       await adminMutation(api.requests.mutations.setArchived, {
         eventId: c.eventId,
-        requestId: request.requestId,
+        requestId: c.requestId,
         undo: c.undo,
       });
       return "Listo.";
@@ -402,18 +387,18 @@ export function createConvexAdapter(
       }
       return {
         ...participation,
-        votedTracks: (participation.votedTracks ?? []).map(track),
+        votedTracks: (participation.votedTracks ?? []).map(toTrack),
       };
     },
     localSearch: async (eventId, term) => {
       await ensureGuest();
-      const result = await guestAction(api.music.search.actions.localSearch, {
+      const result = await guestAction(api.music.search.local.search, {
         token,
         eventId,
         term,
       });
       return {
-        tracks: (result.ok ? result.data.tracks : []).map(track),
+        tracks: (result.ok ? result.data.tracks : []).map(toTrack),
         error: (!result.ok ? result.error.code : result.data.warning?.code)
           ? messages[
               !result.ok ? result.error.code : result.data.warning!.code
@@ -459,17 +444,13 @@ export function createConvexAdapter(
         force,
       });
       return {
-        tracks: (result.ok ? result.data.tracks : []).map(track),
+        tracks: (result.ok ? result.data.tracks : []).map(toTrack),
         error: (!result.ok ? result.error.code : result.data.warning?.code)
           ? messages[
               !result.ok ? result.error.code : result.data.warning!.code
             ] || "Error de búsqueda."
           : undefined,
       };
-    },
-    loadMore: (limit) => {
-      visibleLimit = Math.min(1000, limit);
-      watch();
     },
     dispose: () => {
       if (disposed) return;

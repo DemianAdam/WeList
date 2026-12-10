@@ -10,6 +10,9 @@ test("DJ logout revokes access after reload", async ({ page }) => {
   await page.getByLabel("Contraseña", { exact: true }).fill("welist-demo");
   await page.getByRole("button", { name: "Entrar a la cabina" }).click();
   await page.getByRole("button", { name: "Salir", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Entrar a la cabina" }),
+  ).toBeVisible();
   await page.reload();
   await expect(
     page.getByRole("button", { name: "Entrar a la cabina" }),

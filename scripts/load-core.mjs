@@ -36,6 +36,28 @@ export async function bounded(operation, ms = 30000, label = "operation") {
     clearTimeout(timer);
   }
 }
+export function isReleaseWorkload({
+  repeats,
+  holdMs,
+  scenarios,
+  sizes,
+  thresholds,
+  mixedCatalog,
+}) {
+  const minimumGuests = mixedCatalog
+    ? { paced: 700, burst: 700, connected: 700 }
+    : { paced: 500, burst: 500, connected: 100 };
+  return (
+    repeats >= 3 &&
+    holdMs >= 300000 &&
+    thresholds.latencyMs <= 2000 &&
+    thresholds.deliveryMs <= 2000 &&
+    Object.entries(minimumGuests).every(
+      ([scenario, minimum]) =>
+        scenarios.includes(scenario) && sizes[scenario] >= minimum,
+    )
+  );
+}
 export function assertStaging(enabled, event) {
   if (enabled !== true) throw Error("Staging load testing is disabled");
   if (event?.name !== "Synthetic staging load test" || event.status !== "live")
@@ -120,6 +142,15 @@ export function evaluate(result, { latencyMs = 2000, deliveryMs = 2000 } = {}) {
       ).p95Ms > latencyMs
     )
       failures.push(`${kind} p95 exceeds ${latencyMs}ms`);
+  }
+  if (result.expectedCatalogSearches !== undefined) {
+    const searches = result.records.filter(
+      (record) => record.kind === "musicbrainz-search" && record.ok,
+    );
+    if (searches.length !== result.expectedCatalogSearches)
+      failures.push("Missing successful snapshot searches");
+    if (summarize(searches.map((record) => record.ms)).p95Ms > latencyMs)
+      failures.push(`Catalog search p95 exceeds ${latencyMs}ms`);
   }
   if (
     result.expectedVotes !== undefined &&

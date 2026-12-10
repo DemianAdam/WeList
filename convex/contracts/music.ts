@@ -10,7 +10,12 @@ export type SearchCode =
   | "QUOTA_EXCEEDED"
   | "SEARCH_UNAVAILABLE"
   | "SEARCH_NOT_CONFIGURED";
-export type SearchSource = "local" | "cache" | "spotify";
+export type SearchSource =
+  "local" | "cache" | NonNullable<TrackMetadata["provider"]>;
+export type ProviderSearch =
+  | { kind: "success"; tracks: TrackMetadata[] }
+  | { kind: "quota" }
+  | { kind: "cooldown"; retryAfterMs: number };
 export type SearchResult = Result<
   {
     tracks: SearchTrack[];

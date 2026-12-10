@@ -1,7 +1,14 @@
-import { expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api, internal } from "../../convex/_generated/api";
 import { expectData } from "../support/results";
 import { setup, unlock } from "../support/backend";
+
+beforeEach(() => {
+  vi.stubEnv("CATALOG_PROVIDER", "spotify");
+  vi.stubEnv("CATALOG_LICENSE_CONFIRMED", "true");
+  vi.stubEnv("CATALOG_MARKET", "AR");
+});
+afterEach(() => vi.unstubAllEnvs());
 it("pauses exhausted Spotify quota until an authorized DJ allows one probe", async () => {
   const { t, admin, eventId } = await setup();
   vi.stubEnv("SPOTIFY_CLIENT_ID", "test");
@@ -120,7 +127,7 @@ it("handles ordinary Spotify rate limiting with Retry-After without marking quot
     ).toMatchObject({ warning: { code: "SEARCH_UNAVAILABLE" } });
     expect(
       await admin.query(api.music.spotify.queries.providerStatus, {}),
-    ).toBe("ok");
+    ).toBe("unavailable");
     const provider = await t.run((ctx) =>
       ctx.db
         .query("provider")
@@ -198,7 +205,7 @@ it("validates and rate-limits the local search stage independently", async () =>
   for (let i = 0; i < 30; i++)
     expect(
       expectData(
-        await t.action(api.music.search.actions.localSearch, {
+        await t.action(api.music.search.local.search, {
           token: "guest",
           eventId,
           term: "song",
@@ -577,14 +584,14 @@ it("caches provider tracks for the event and makes them searchable and requestab
       await t.mutation(api.requests.mutations.requestOrVote, {
         token: "other",
         eventId,
-        trackId: "fresh0",
+        trackId: "spotify:fresh0",
       }),
     ).toEqual({ ok: true, data: null });
     const row = await t.run((ctx) =>
       ctx.db
         .query("eventTracks")
         .withIndex("event_track", (q) =>
-          q.eq("eventId", eventId).eq("trackId", "fresh0"),
+          q.eq("eventId", eventId).eq("trackId", "spotify:fresh0"),
         )
         .unique(),
     );
@@ -669,5 +676,82 @@ it("retains local songs after a provider timeout and permits a later search retr
   } finally {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
+  }
+});
+it("keeps catalog calls disabled until licensed and uses MassiveMusic metadata for an enabled deployment", async () => {
+  const { t, admin, eventId } = await setup();
+  vi.stubEnv("CATALOG_PROVIDER", "massivemusic");
+  vi.stubEnv("CATALOG_LICENSE_CONFIRMED", "false");
+  vi.stubEnv("CATALOG_REQUESTS_PER_MINUTE", "60");
+  vi.stubEnv("MASSIVEMUSIC_USAGE_TYPES", "download");
+  vi.stubEnv("MASSIVEMUSIC_API_KEY", "test");
+  const fetcher = vi.fn(
+    async (_url: URL) =>
+      new Response(
+        JSON.stringify({
+          results: [
+            {
+              id: 42,
+              title: "Catalog Title",
+              artist: { name: "Band" },
+              release: { id: 1402123 },
+            },
+          ],
+        }),
+      ),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    const args = {
+      eventId,
+      token: "guest",
+      term: "catalog title",
+      force: true,
+    };
+    expect(
+      expectData(await t.action(api.music.search.actions.search, args)).warning
+        ?.code,
+    ).toBe("SEARCH_NOT_CONFIGURED");
+    expect(fetcher).not.toHaveBeenCalled();
+    vi.stubEnv("CATALOG_LICENSE_CONFIRMED", "true");
+    expect(
+      expectData(await t.action(api.music.search.actions.search, args)),
+    ).toMatchObject({
+      source: "massivemusic",
+      tracks: [
+        {
+          trackId: "massivemusic:42",
+          provider: "massivemusic",
+          artwork:
+            "https://artwork-cdn.7static.com/static/img/sleeveart/00/014/021/0001402123_180.jpg",
+        },
+      ],
+    });
+    expect(fetcher.mock.calls[0][0].searchParams.get("country")).toBe("AR");
+    await unlock(t, eventId);
+    expect(
+      await t.mutation(api.requests.mutations.requestOrVote, {
+        eventId,
+        token: "guest",
+        trackId: "massivemusic:42",
+      }),
+    ).toMatchObject({ ok: true });
+    fetcher.mockResolvedValueOnce(new Response("unavailable", { status: 503 }));
+    expect(
+      expectData(
+        await t.action(api.music.search.actions.search, {
+          ...args,
+          term: "catalog",
+        }),
+      ),
+    ).toMatchObject({
+      tracks: [{ trackId: "massivemusic:42", votes: 1 }],
+      warning: { code: "SEARCH_UNAVAILABLE" },
+    });
+    expect(
+      await admin.query(api.music.spotify.queries.providerStatus, {}),
+    ).toBe("unavailable");
+  } finally {
+    vi.unstubAllGlobals();
   }
 });

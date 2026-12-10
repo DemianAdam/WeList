@@ -26,3 +26,35 @@ it("staging fixtures refuse disabled staging and refuse to replace real events",
     vi.unstubAllEnvs();
   }
 });
+
+it("permits the expanded catalog workload only for an enabled snapshot deployment", async () => {
+  const t = createBackend();
+  for (const [key, value] of Object.entries({
+    CATALOG_PROVIDER: "musicbrainz",
+    CATALOG_LICENSE_CONFIRMED: "true",
+    CATALOG_MARKET: "AR",
+    CATALOG_REQUESTS_PER_MINUTE: "3000",
+    MUSICBRAINZ_API_ORIGIN: "https://catalog.welist.com.ar",
+    MUSICBRAINZ_BURST_CAPACITY: "100",
+    MUSICBRAINZ_CONTACT: "catalog@example.com",
+    MUSICBRAINZ_SNAPSHOT_TOKEN: "a".repeat(64),
+    MUSICBRAINZ_SOURCE: "snapshot",
+    WELIST_STAGING_LOAD_TEST: "false",
+  }))
+    vi.stubEnv(key, value);
+  try {
+    expect(
+      await t.query(api.operations.staging.snapshotCatalogEnabled, {}),
+    ).toBe(false);
+    vi.stubEnv("WELIST_STAGING_LOAD_TEST", "true");
+    expect(
+      await t.query(api.operations.staging.snapshotCatalogEnabled, {}),
+    ).toBe(true);
+    vi.stubEnv("MUSICBRAINZ_SOURCE", "hosted");
+    expect(
+      await t.query(api.operations.staging.snapshotCatalogEnabled, {}),
+    ).toBe(false);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

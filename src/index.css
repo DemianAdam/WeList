@@ -240,6 +240,8 @@ p {
   place-items: center;
   font-size: 24px;
   color: #f3eaff;
+  position: relative;
+  overflow: hidden;
 }
 .c1 {
   background: linear-gradient(135deg, #512b2f, #ce9278);
@@ -793,4 +795,24 @@ dialog::backdrop {
   .guest .vote-status {
     text-align: left;
   }
+}
+.catalog-credit {
+  display: block;
+  inline-size: fit-content;
+  padding: 0.3rem 0;
+  font-size: 0.75rem;
+}
+
+.catalog-credit img {
+  display: block;
+  height: auto;
+}
+
+.track .cover-image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: #541925;
+  object-fit: contain;
 }

@@ -1,6 +1,6 @@
 # WeList
 
-A Spanish-language request and voting app for private gatherings of friends. Runs immediately with a local demo; includes a separate Convex implementation and Convex Auth.
+A Spanish-language request and voting app for DJ-led events. Runs immediately with a local demo; includes a separate Convex implementation and Convex Auth.
 
 ## Run locally
 
@@ -15,7 +15,7 @@ Open the printed URL. Guests use `/`; the DJ uses `/dj-booth`. **Demo password: 
 
 ## Structure
 
-- `convex/`: feature modules for sessions, events, participation, requests, music search, and Spotify; `schema.ts` composes their unchanged table definitions.
+- `convex/`: feature modules for sessions, events, participation, requests, music search, and catalog providers. `schema.ts` composes their table definitions.
 - `convex/platform/`: shared authorization, hashing, and rate-limit helpers.
 - `convex/contracts/`: typed command results, search results, and business error codes.
 - `convex/operations/` and `convex/maintenance/`: provisioning, guarded staging fixtures, and cleanup.
@@ -50,4 +50,4 @@ One required Instagram profile visit, plus a second optional profile visit when 
 
 ## Current boundaries
 
-Production behavior and live Spotify access are not established by local tests. Spotify eligibility, branding, a public QR, and mobile Instagram app switching still require validation. A synthetic cloud load exercise is recorded in `docs/STAGING_RESULTS.md`. Use mock mode locally or a configured Convex deployment for the end-to-end flow. See setup documentation for the exact steps.
+The client handoff requires qualified catalog search, a passing capacity report for the intended venue, and a hosted QR and Instagram rehearsal on physical phones. Catalog expansion defaults to disabled. Follow the [home catalog runbook](docs/CATALOG.md), [cloud setup](docs/SETUP.md), [testing](docs/TESTING.md), and the [DJ guide](docs/DJ_GUIDE.md).

@@ -1,6 +1,6 @@
 import { api, internal } from "../convex/_generated/api.js";
 import { ConvexClient, ConvexHttpClient } from "convex/browser";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
@@ -8,6 +8,7 @@ import {
   assertStaging,
   bounded,
   evaluate,
+  isReleaseWorkload,
   measure,
   observeCheckpoints,
   paceBatches,
@@ -15,6 +16,10 @@ import {
   sleep,
   summarize,
 } from "./load-core.mjs";
+import {
+  validateSnapshotQueries,
+  snapshotSearchesPerSecond,
+} from "./snapshot-workload.mjs";
 
 const { values } = parseArgs({
   options: {
@@ -24,6 +29,11 @@ const { values } = parseArgs({
     "hold-seconds": { type: "string", default: "300" },
     "latency-ms": { type: "string", default: "2000" },
     "delivery-ms": { type: "string", default: "2000" },
+    "paced-guests": { type: "string", default: "500" },
+    "burst-guests": { type: "string", default: "500" },
+    "connected-guests": { type: "string", default: "100" },
+    "musicbrainz-requests-per-minute": { type: "string" },
+    "snapshot-workload": { type: "string" },
     output: { type: "string", default: "test-results/session-load" },
   },
 });
@@ -36,10 +46,42 @@ const numeric = (name) => {
 };
 const repeats = numeric("repeats"),
   holdMs = numeric("hold-seconds") * 1000;
+const sizes = {
+  paced: numeric("paced-guests"),
+  burst: numeric("burst-guests"),
+  connected: numeric("connected-guests"),
+  recovery: 20,
+  legacy: 5,
+};
 const thresholds = {
   latencyMs: numeric("latency-ms"),
   deliveryMs: numeric("delivery-ms"),
 };
+const musicbrainzRpm =
+  values["musicbrainz-requests-per-minute"] === undefined
+    ? null
+    : numeric("musicbrainz-requests-per-minute");
+if (values["snapshot-workload"] && musicbrainzRpm !== null)
+  throw Error(
+    "Choose either the snapshot workload or the hosted MusicBrainz workload.",
+  );
+const snapshotWorkload = values["snapshot-workload"]
+  ? validateSnapshotQueries(
+      JSON.parse(await readFile(values["snapshot-workload"], "utf8")),
+    )
+  : [];
+const musicbrainzQueries =
+  musicbrainzRpm === null
+    ? []
+    : JSON.parse(
+        await readFile(
+          new URL(
+            "../docs/fixtures/spotify-argentina-top-30-2026-11-23.json",
+            import.meta.url,
+          ),
+          "utf8",
+        ),
+      ).map(({ query }) => query);
 const scenarios =
   values.scenario === "all"
     ? ["burst", "paced", "connected"]
@@ -63,7 +105,22 @@ const report = {
   revision,
   url: url ?? null,
   thresholds,
-  settings: { repeats, holdMs, scenarios },
+  settings: {
+    repeats,
+    holdMs,
+    scenarios,
+    sizes,
+    musicbrainzRpm,
+    snapshotSearches: snapshotWorkload.length,
+  },
+  releaseWorkload: isReleaseWorkload({
+    repeats,
+    holdMs,
+    scenarios,
+    sizes,
+    thresholds,
+    mixedCatalog: musicbrainzRpm !== null || snapshotWorkload.length > 0,
+  }),
   runs: [],
   cleanup: "not attempted",
 };
@@ -82,14 +139,7 @@ async function run(scenario, repeat) {
     repeat,
     records: [],
     sessionSuccesses: 0,
-    expectedSessions:
-      scenario === "connected"
-        ? 100
-        : scenario === "recovery"
-          ? 20
-          : scenario === "legacy"
-            ? 5
-            : 500,
+    expectedSessions: sizes[scenario],
     arrivals: [],
   };
   report.runs.push(result);
@@ -103,6 +153,13 @@ async function run(scenario, repeat) {
       await query(api.operations.staging.enabled),
       await query(api.events.queries.currentEvent),
     );
+    if (
+      snapshotWorkload.length &&
+      !(await query(api.operations.staging.snapshotCatalogEnabled))
+    )
+      throw Error(
+        "Snapshot load requires an enabled self-hosted staging catalog.",
+      );
     const seeded = await bounded(() =>
       admin.mutation(internal.operations.staging.seed, {}),
     );
@@ -197,7 +254,12 @@ async function run(scenario, repeat) {
       issuance = [];
     for (let i = 0; i < result.expectedSessions; i++) {
       if (scenario === "paced")
-        await sleep(Math.max(0, issuanceStart + i * 120 - performance.now()));
+        await sleep(
+          Math.max(
+            0,
+            issuanceStart + (i * 60000) / sizes.paced - performance.now(),
+          ),
+        );
       issuance.push(issue(i).catch(() => {}));
     }
     await Promise.all(issuance);
@@ -224,15 +286,19 @@ async function run(scenario, repeat) {
       )
         throw Error("Recovery audit failed");
     }
-    if (scenario !== "connected") return;
-    if (tokens.length !== 100)
-      throw Error("Connected scenario requires 100 sessions");
-    result.expectedVotes = 300;
-    result.expectedObservations = 1500;
+    if (scenario === "legacy" || scenario === "recovery") return;
+    if (snapshotWorkload.length)
+      result.expectedCatalogSearches = snapshotWorkload.length;
+    if (tokens.length !== result.expectedSessions)
+      throw Error("Mixed workload requires all sessions");
+    const clientCount = Math.min(tokens.length, sizes.connected);
+    const waves = Math.ceil((clientCount * 3) / 20);
+    result.expectedVotes = clientCount * 3;
+    result.expectedObservations = waves * clientCount;
     const checkpoints = [],
-      observed = Array.from({ length: 100 }, () => new Set()),
+      observed = Array.from({ length: clientCount }, () => new Set()),
       ready = [];
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < clientCount; i++) {
       const client = new ConvexClient(url, {
         unsavedChangesWarning: false,
         logger: false,
@@ -254,13 +320,16 @@ async function run(scenario, repeat) {
           () => {},
         ],
         [
-          api.requests.queries.leaderboard,
-          { eventId: event._id, limit: 50 },
-          (rows) =>
+          api.requests.queries.leaderboardPage,
+          {
+            eventId: event._id,
+            paginationOpts: { cursor: null, numItems: 50 },
+          },
+          ({ page }) =>
             observeCheckpoints(
               checkpoints,
               observed[i],
-              rows.reduce((sum, r) => sum + r.votes, 0),
+              page.reduce((sum, r) => sum + r.votes, 0),
               performance.now(),
               checkpointDeliveries,
             ),
@@ -308,48 +377,63 @@ async function run(scenario, repeat) {
           );
       }),
     );
-    const votes = [];
-    result.voteBatchOffsetsMs = [];
-    await paceBatches(15, 1000, (batch, offsetMs) => {
-      const batchStart = performance.now();
-      result.voteBatchOffsetsMs.push(offsetMs);
-      checkpoints.push({ total: (batch + 1) * 20, started: batchStart });
-      votes.push(
-        Promise.allSettled(
-          Array.from({ length: 20 }, (_, j) => {
-            const ordinal = batch * 20 + j,
-              i = ordinal % 100;
-            return measure(result.records, "vote", async () =>
-              requireOk(
-                await clients[i].mutation(
-                  api.requests.mutations.requestOrVote,
-                  {
-                    token: tokens[i],
-                    eventId: event._id,
-                    trackId: `staging-song-${(i + Math.floor(ordinal / 100)) % 10}`,
-                  },
-                ),
-              ),
+    const votes = [],
+      searches = [];
+    const providerSearch = async (index, term) => {
+      try {
+        await measure(result.records, "musicbrainz-search", async () => {
+          const data = requireOk(
+            await clients[index % clientCount].action(
+              api.music.search.actions.search,
+              {
+                token: tokens[index % clientCount],
+                eventId: event._id,
+                term,
+                force: true,
+              },
+            ),
+          ).data;
+          if (data.source !== "musicbrainz" || data.warning)
+            throw Object.assign(
+              Error("Expected an uncached MusicBrainz response"),
+              {
+                data: {
+                  code: data.warning?.code ?? "UNEXPECTED_SEARCH_SOURCE",
+                },
+              },
             );
-          }),
-        ),
-      );
-    });
-    await Promise.all(votes);
-    const deadline = performance.now() + 30000;
-    while (
-      performance.now() < deadline &&
-      checkpointDeliveries.length < result.expectedObservations
-    )
-      await sleep(100);
-    let nextProgress = holdStart;
-    do {
-      const tick = performance.now();
-      await Promise.allSettled(
+        });
+      } catch {
+        // The measurement records the failure and the run still checks votes.
+      }
+    };
+    const upstreamSearches = async () => {
+      if (snapshotWorkload.length) {
+        const pending = [];
+        await paceBatches(
+          snapshotWorkload.length,
+          1000 / snapshotSearchesPerSecond,
+          (index) =>
+            pending.push(providerSearch(index, snapshotWorkload[index])),
+        );
+        await Promise.all(pending);
+        return;
+      }
+      for (const [index, term] of musicbrainzQueries.entries()) {
+        const started = performance.now();
+        await providerSearch(index, term);
+        if (index < musicbrainzQueries.length - 1)
+          await sleep(
+            Math.max(0, 60000 / musicbrainzRpm - (performance.now() - started)),
+          );
+      }
+    };
+    const searchWave = () =>
+      Promise.allSettled(
         clients.map((client, i) =>
           measure(result.records, "cached-search", async () => {
             const response = await client.action(
-              api.music.search.actions.localSearch,
+              api.music.search.local.search,
               {
                 token: tokens[i],
                 eventId: event._id,
@@ -359,13 +443,58 @@ async function run(scenario, repeat) {
             if (
               !response.ok ||
               response.data.warning ||
-              !Array.isArray(response.data.tracks) ||
               !response.data.tracks.length
             )
-              throw Error("Cached search failed");
+              throw Object.assign(Error("Cached search failed"), {
+                data: response.ok
+                  ? {
+                      code: response.data.warning?.code ?? "EMPTY_LOCAL_SEARCH",
+                    }
+                  : response.error,
+              });
           }),
         ),
       );
+    result.voteBatchOffsetsMs = [];
+    const providerSearches = upstreamSearches();
+    await paceBatches(waves, 1000, (batch, offsetMs) => {
+      const batchStart = performance.now();
+      const size = Math.min(20, result.expectedVotes - batch * 20);
+      result.voteBatchOffsetsMs.push(offsetMs);
+      checkpoints.push({ total: batch * 20 + size, started: batchStart });
+      if (batch % 15 === 0) searches.push(searchWave());
+      votes.push(
+        Promise.allSettled(
+          Array.from({ length: size }, (_, j) => {
+            const ordinal = batch * 20 + j,
+              i = ordinal % clientCount;
+            return measure(result.records, "vote", async () =>
+              requireOk(
+                await clients[i].mutation(
+                  api.requests.mutations.requestOrVote,
+                  {
+                    token: tokens[i],
+                    eventId: event._id,
+                    trackId: `staging-song-${(i + Math.floor(ordinal / clientCount)) % 10}`,
+                  },
+                ),
+              ),
+            );
+          }),
+        ),
+      );
+    });
+    await Promise.all([...votes, ...searches, providerSearches]);
+    const deadline = performance.now() + 30000;
+    while (
+      performance.now() < deadline &&
+      checkpointDeliveries.length < result.expectedObservations
+    )
+      await sleep(100);
+    let nextProgress = holdStart;
+    while (scenario === "connected" && performance.now() < holdStart + holdMs) {
+      const tick = performance.now();
+      await searchWave();
       await sleep(
         Math.max(
           0,
@@ -388,16 +517,16 @@ async function run(scenario, repeat) {
         );
         nextProgress = performance.now() + 60000;
       }
-    } while (performance.now() < holdStart + holdMs);
+    }
     result.connectedElapsedMs = performance.now() - holdStart;
     result.finalVotes = (
-      await query(api.requests.queries.leaderboard, {
+      await query(api.requests.queries.leaderboardPage, {
         eventId: event._id,
-        limit: 50,
+        paginationOpts: { cursor: null, numItems: 50 },
       })
-    ).reduce((sum, row) => sum + row.votes, 0);
+    ).page.reduce((sum, row) => sum + row.votes, 0);
     await Promise.all(
-      tokens.map((token) =>
+      tokens.slice(0, clientCount).map((token) =>
         measure(result.records, "verify-participation", async () => {
           const p = await query(api.participation.queries.participation, {
             token,

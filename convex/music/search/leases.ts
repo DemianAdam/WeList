@@ -1,13 +1,16 @@
 import type { SearchLease } from "../../contracts/music";
 import type { Infer } from "convex/values";
-import { internal } from "../../_generated/api";
+import { components, internal } from "../../_generated/api";
 import type { MutationCtx } from "../../_generated/server";
 import { live } from "../../events/access";
 import { rate } from "../../platform/rateLimits";
+import { MINUTE, RateLimiter } from "@convex-dev/rate-limiter";
+import { catalogConfig } from "../catalog";
+import { providerRow } from "../spotify/model";
 import type { searchLeaseArgs, releaseSearchLeaseArgs } from "./validators";
 export async function searchLease(
   ctx: MutationCtx,
-  { key, owner, eventId }: Infer<typeof searchLeaseArgs>,
+  { key, owner, eventId, catalog = "spotify" }: Infer<typeof searchLeaseArgs>,
 ): Promise<SearchLease> {
   if (eventId) await live(ctx, eventId);
   const cache = await ctx.db
@@ -23,10 +26,7 @@ export async function searchLease(
     .withIndex("key", (q) => q.eq("key", key))
     .unique();
   if (lease && lease.expiresAt > Date.now()) return { waiting: true };
-  const provider = await ctx.db
-    .query("provider")
-    .withIndex("key", (q) => q.eq("key", "spotify"))
-    .unique();
+  const provider = await providerRow(ctx, catalog);
   if (provider?.quotaStatus === "paused")
     return { error: "QUOTA_EXCEEDED" as const };
   if (provider?.quotaStatus === "probing") {
@@ -40,11 +40,32 @@ export async function searchLease(
   }
   if (provider && provider.blockedUntil > Date.now())
     return { error: "SEARCH_UNAVAILABLE" as const };
-  if (
+  if (catalog === "musicbrainz") {
+    const config = catalogConfig();
+    if (config?.provider !== catalog) return { error: "SEARCH_UNAVAILABLE" };
+    const limiter = new RateLimiter(components.rateLimiter, {
+      musicbrainzSearch: {
+        kind: "token bucket",
+        rate: config.rpm,
+        period: MINUTE,
+        capacity: config.burst,
+        // Keep the hosted provider's quota exact. Snapshot requests share a
+        // larger budget and otherwise serialize on one component document.
+        shards:
+          config.source === "snapshot"
+            ? Math.min(16, config.rpm, config.burst)
+            : 1,
+      },
+    });
+    if (!(await limiter.limit(ctx, "musicbrainzSearch")).ok)
+      return { error: "RATE_LIMITED" };
+  } else if (
     !(await rate(
       ctx,
-      "spotify-global",
-      Number(process.env.SPOTIFY_REQUESTS_PER_MINUTE) || 120,
+      `${catalog}-global`,
+      Number(process.env.CATALOG_REQUESTS_PER_MINUTE) ||
+        Number(process.env.SPOTIFY_REQUESTS_PER_MINUTE) ||
+        120,
     ))
   )
     return { error: "RATE_LIMITED" as const };
@@ -59,6 +80,7 @@ export async function searchLease(
       internal.music.spotify.mutations.expireQuotaProbe,
       {
         owner,
+        catalog,
       },
     );
   }
@@ -71,17 +93,14 @@ export async function searchLease(
 
 export async function releaseSearchLease(
   ctx: MutationCtx,
-  { key, owner }: Infer<typeof releaseSearchLeaseArgs>,
+  { key, owner, catalog = "spotify" }: Infer<typeof releaseSearchLeaseArgs>,
 ) {
   const lease = await ctx.db
     .query("searchLeases")
     .withIndex("key", (q) => q.eq("key", key))
     .unique();
   if (lease?.owner === owner) await ctx.db.delete(lease._id);
-  const provider = await ctx.db
-    .query("provider")
-    .withIndex("key", (q) => q.eq("key", "spotify"))
-    .unique();
+  const provider = await providerRow(ctx, catalog);
   if (provider?.quotaStatus === "probing" && provider.probeOwner === owner)
     await ctx.db.patch(provider._id, {
       quotaStatus: "paused",

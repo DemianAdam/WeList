@@ -7,6 +7,7 @@
     "dev": "vite",
     "dev:convex": "convex dev",
     "build": "tsc -b && vite build",
+    "build:hosted": "tsc -b && vite build --mode hosted",
     "lint": "oxlint",
     "preview": "vite preview",
     "typecheck": "tsc -b && tsc -p convex/tsconfig.json && tsc -p tsconfig.test.json",
@@ -15,11 +16,12 @@
     "test:staging": "node scripts/staging-load.mjs",
     "test:e2e:staging": "playwright test --config=playwright.staging.config.ts",
     "test:spotify": "node scripts/spotify-smoke.mjs",
+    "test:catalog": "node scripts/catalog-qualification.mjs",
     "admin:setup": "node --env-file=.env.local scripts/admin-setup.mjs",
     "format": "prettier --write src convex shared scripts tests docs *.json *.ts *.md"
   },
   "dependencies": {
-    "@auth/core": "^0.41.1",
+    "@auth/core": "^0.41.3",
     "@convex-dev/auth": "^0.0.96",
     "@convex-dev/rate-limiter": "0.4.3",
     "@noble/hashes": "^2.4.0",
@@ -44,5 +46,10 @@
     "typescript": "~7.0.2",
     "vite": "^8.3.5",
     "vitest": "^5.0.5"
+  },
+  "overrides": {
+    "convex": {
+      "ws": "8.23.0"
+    }
   }
 }

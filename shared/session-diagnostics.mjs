@@ -5,6 +5,11 @@ const categories = new Set([
   "TIMEOUT",
   "VALIDATION_ERROR",
   "CONFIGURATION_ERROR",
+  "SEARCH_UNAVAILABLE",
+  "SEARCH_NOT_CONFIGURED",
+  "QUOTA_EXCEEDED",
+  "UNEXPECTED_SEARCH_SOURCE",
+  "EMPTY_LOCAL_SEARCH",
   "UNKNOWN",
 ]);
 export function applicationCode(error) {

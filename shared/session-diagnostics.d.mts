@@ -5,6 +5,11 @@ export type FailureCategory =
   | "TIMEOUT"
   | "VALIDATION_ERROR"
   | "CONFIGURATION_ERROR"
+  | "SEARCH_UNAVAILABLE"
+  | "SEARCH_NOT_CONFIGURED"
+  | "QUOTA_EXCEEDED"
+  | "UNEXPECTED_SEARCH_SOURCE"
+  | "EMPTY_LOCAL_SEARCH"
   | "UNKNOWN";
 export type RegistrationDiagnostic = {
   event?: string;

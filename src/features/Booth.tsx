@@ -1,10 +1,18 @@
 import { useEffect, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { useData, isDemo } from "../data/context";
-import type { Command } from "../data/types";
+import type { Command, TrackPages } from "../data/types";
 import { Modal } from "../components/Modal";
-import { TrackRow } from "../components/TrackRow";
-export function Booth() {
+import { TrackCredit, TrackRow } from "../components/TrackRow";
+import { EventSetup } from "./EventSetup";
+
+export function Booth({
+  activePage,
+  archivedPage,
+}: {
+  activePage?: TrackPages;
+  archivedPage?: TrackPages;
+}) {
   const {
     event,
     admin,
@@ -16,15 +24,14 @@ export function Booth() {
     connected,
   } = useData();
   const [password, setPassword] = useState("");
-  const [name, setName] = useState("");
-  const [profiles, setProfiles] = useState(["", ""]);
-  const [preview, setPreview] = useState(false);
   const [ending, setEnding] = useState(false);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const [undo, setUndo] = useState<{ eventId: string; trackId: string } | null>(
-    null,
-  );
+  const [undo, setUndo] = useState<{
+    eventId: string;
+    trackId: string;
+    requestId?: string;
+  } | null>(null);
   useEffect(() => {
     if (!undo) return;
     const timer = setTimeout(() => setUndo(null), 10000);
@@ -46,9 +53,36 @@ export function Booth() {
     }
   }
   const active =
+    activePage?.tracks ??
     event?.tracks
       .filter((t) => !t.archived)
-      .sort((a, b) => b.votes - a.votes) || [];
+      .sort((a, b) => b.votes - a.votes) ??
+    [];
+  const removed =
+    archivedPage?.tracks ?? event?.tracks.filter((t) => t.archived) ?? [];
+  const loadMore = (page: TrackPages | undefined, label: string) =>
+    page?.status === "CanLoadMore" ? (
+      <button type="button" onClick={() => page.loadMore(50)}>
+        {label}
+      </button>
+    ) : page?.status === "LoadingFirstPage" ||
+      page?.status === "LoadingMore" ? (
+      <p role="status">Cargando canciones…</p>
+    ) : null;
+  const removedPanel = (
+    <details>
+      <summary>Canciones retiradas</summary>
+      {removed.map((t) => (
+        <div key={t.id}>
+          <p>
+            {t.title} — {t.artist} · {t.votes} votos
+          </p>
+          <TrackCredit track={t} />
+        </div>
+      ))}
+      {loadMore(archivedPage, "Cargar más canciones retiradas")}
+    </details>
+  );
   function download() {
     const svg = document.querySelector("#venue-qr");
     if (!svg) return;
@@ -116,14 +150,18 @@ export function Booth() {
           {providerQuota !== "ok" && (
             <div className="notice" role="status">
               {providerQuota === "paused"
-                ? "Spotify alcanzó su límite. Las canciones disponibles siguen funcionando."
-                : "Spotify se comprobará en una búsqueda."}
+                ? "El catálogo alcanzó su límite. Las canciones disponibles siguen funcionando."
+                : providerQuota === "disabled"
+                  ? "El catálogo de canciones está desactivado."
+                  : providerQuota === "unavailable"
+                    ? "La búsqueda en el catálogo no está disponible. Las canciones solicitadas siguen funcionando."
+                    : "El catálogo se comprobará en la próxima búsqueda."}
               {providerQuota === "paused" && (
                 <button
                   disabled={busy || !connected}
                   onClick={() => void run({ kind: "retryProvider" })}
                 >
-                  Reintentar Spotify
+                  Reintentar catálogo
                 </button>
               )}
             </div>
@@ -133,15 +171,18 @@ export function Booth() {
               <div className="budget">
                 <strong>{event.name}</strong>
                 <span>
-                  {event.tracks.reduce((n, t) => n + t.votes, 0)} votos ·{" "}
-                  {event.tracks.length} canciones
+                  {isDemo
+                    ? event.tracks.reduce((n, t) => n + t.votes, 0)
+                    : (metrics?.votes ?? 0)}{" "}
+                  votos · {metrics?.requests ?? event.tracks.length} canciones
                 </span>
               </div>
-              {active.length === 0 && (
-                <div className="empty">
-                  Todo listo. Las canciones aparecerán aquí.
-                </div>
-              )}
+              {active.length === 0 &&
+                activePage?.status !== "LoadingFirstPage" && (
+                  <div className="empty">
+                    Todo listo. Las canciones aparecerán aquí.
+                  </div>
+                )}
               {active.map((track, index) => (
                 <TrackRow
                   key={track.id}
@@ -154,26 +195,20 @@ export function Booth() {
                         kind: "archive",
                         eventId: event.id,
                         trackId: track.id,
+                        requestId: track.requestId,
                         undo: false,
                       })
                     )
-                      setUndo({ eventId: event.id, trackId: track.id });
+                      setUndo({
+                        eventId: event.id,
+                        trackId: track.id,
+                        requestId: track.requestId,
+                      });
                   }}
                 />
               ))}
-              <details>
-                <summary>
-                  Canciones retiradas (
-                  {event.tracks.filter((t) => t.archived).length})
-                </summary>
-                {event.tracks
-                  .filter((t) => t.archived)
-                  .map((t) => (
-                    <p key={t.id}>
-                      {t.title} — {t.artist} · {t.votes} votos
-                    </p>
-                  ))}
-              </details>
+              {loadMore(activePage, "Cargar más canciones")}
+              {removedPanel}
               {undo && undo.eventId === event.id && (
                 <div className="notice">
                   Canción retirada
@@ -197,91 +232,25 @@ export function Booth() {
               </button>
             </>
           ) : (
-            <section className="panel">
-              <h2>Prepara la próxima noche</h2>
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  const normalizedProfiles = profiles
-                    .map((profile) =>
-                      profile.trim().replace(/^@/, "").toLowerCase(),
-                    )
-                    .filter(Boolean);
-                  if (normalizedProfiles.length === 0) {
-                    setMessage("Elige al menos un perfil.");
-                    return;
-                  }
-                  if (
-                    normalizedProfiles.length === 2 &&
-                    normalizedProfiles[0] === normalizedProfiles[1]
-                  ) {
-                    setMessage("Elige dos perfiles diferentes.");
-                    return;
-                  }
-                  if (!preview) {
-                    setPreview(true);
-                    return;
-                  }
-                  if (
-                    await run({
-                      kind: "start",
-                      name,
-                      profiles: normalizedProfiles,
-                    })
-                  ) {
-                    setPreview(false);
-                    setName("");
-                    setProfiles(["", ""]);
-                  }
-                }}
-              >
-                <label>
-                  Nombre del evento
-                  <input
-                    required
-                    maxLength={80}
-                    value={name}
-                    onChange={(e) => {
-                      setName(e.target.value);
-                      setPreview(false);
-                    }}
-                  />
-                </label>
-                {profiles.map((p, i) => (
-                  <label key={i}>
-                    Perfil de Instagram {i + 1}
-                    {i === 0 ? " (obligatorio)" : " (opcional)"}
-                    <input
-                      required={i === 0}
-                      pattern="[A-Za-z0-9._]{1,30}"
-                      placeholder="usuario, sin @"
-                      value={p}
-                      onChange={(e) => {
-                        setProfiles(
-                          profiles.map((x, j) =>
-                            j === i ? e.target.value : x,
-                          ),
-                        );
-                        setPreview(false);
-                      }}
-                    />
-                  </label>
-                ))}
-                {preview && (
-                  <div className="notice">
-                    {name} ·{" "}
-                    {profiles
-                      .filter(Boolean)
-                      .map((profile) => `@${profile}`)
-                      .join(" + ")}{" "}
-                    · Los perfiles no se podrán modificar.
-                  </div>
-                )}
-                <button disabled={busy || !connected} className="primary">
-                  {preview ? "Iniciar evento" : "Revisar evento"}
-                </button>
-              </form>
-            </section>
+            <EventSetup
+              disabled={busy || !connected}
+              start={(draft) => run({ kind: "start", ...draft })}
+            />
+          )}
+          {event && !event.live && (
+            <details className="panel">
+              <summary>Último evento · {event.name}</summary>
+              {active.map((track) => (
+                <div key={track.id}>
+                  <p>
+                    {track.title} — {track.artist} · {track.votes} votos
+                  </p>
+                  <TrackCredit track={track} />
+                </div>
+              ))}
+              {loadMore(activePage, "Cargar más canciones")}
+              {removedPanel}
+            </details>
           )}
           {metrics && (
             <section className="panel">
@@ -292,7 +261,11 @@ export function Booth() {
                   <span>Navegadores participantes</span>
                 </div>
                 <div>
-                  <strong>{metrics.profileClicks.join(" / ")}</strong>
+                  <strong>
+                    {metrics.profileClicks
+                      .slice(0, event?.profiles.length ?? 0)
+                      .join(" / ")}
+                  </strong>
                   <span>
                     Visitas iniciadas · perfil 1
                     {event?.profiles.length === 2 ? " / 2" : ""}

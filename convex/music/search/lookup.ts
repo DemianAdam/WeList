@@ -1,6 +1,9 @@
 import type { Infer } from "convex/values";
 import type { QueryCtx } from "../../_generated/server";
 import { live } from "../../events/access";
+import { findRequest, requestTrack } from "../../requests/model";
+import { catalogConfig, catalogOfTrack, visibleArtwork } from "../catalog";
+import { uniqueTracks } from "./normalization";
 import type {
   cachedSongSearchArgs,
   visibleProviderTracksArgs,
@@ -26,29 +29,27 @@ export async function cachedSongSearch(
       ),
   );
   const requests = await Promise.all(
-    valid.map((row) =>
-      ctx.db
-        .query("requests")
-        .withIndex("event_track", (q) =>
-          q.eq("eventId", eventId).eq("trackId", row.trackId),
-        )
-        .unique(),
-    ),
+    valid.map((row) => findRequest(ctx, eventId, row.trackId)),
   );
+  const enabled = catalogConfig()?.provider;
   return valid.flatMap((row, i) =>
     requests[i]?.archived
       ? []
-      : [
-          {
-            trackId: row.trackId,
-            title: row.title,
-            artist: row.artist,
-            artwork: row.artwork,
-            url: row.url,
-            votes: requests[i]?.votes ?? 0,
-            _id: requests[i]?._id,
-          },
-        ],
+      : requests[i]
+        ? [requestTrack(requests[i]!)]
+        : catalogOfTrack(row) && catalogOfTrack(row) !== enabled
+          ? []
+          : [
+              {
+                trackId: row.trackId,
+                title: row.title,
+                artist: row.artist,
+                artwork: visibleArtwork(row),
+                provider: row.provider,
+                url: row.url,
+                votes: 0,
+              },
+            ],
   );
 }
 
@@ -58,19 +59,14 @@ export async function visibleProviderTracks(
 ) {
   await live(ctx, eventId);
   const requests = await Promise.all(
-    tracks.map((track) =>
-      ctx.db
-        .query("requests")
-        .withIndex("event_track", (q) =>
-          q.eq("eventId", eventId).eq("trackId", track.trackId),
-        )
-        .unique(),
-    ),
+    tracks.map((track) => findRequest(ctx, eventId, track.trackId)),
   );
   return tracks.flatMap((track, i) =>
     requests[i]?.archived
       ? []
-      : [{ ...track, votes: requests[i]?.votes ?? 0, _id: requests[i]?._id }],
+      : requests[i]
+        ? [requestTrack(requests[i]!)]
+        : [{ ...track, artwork: visibleArtwork(track), votes: 0 }],
   );
 }
 
@@ -81,22 +77,20 @@ export async function localSearch(
   await live(ctx, eventId);
   const rows = await ctx.db
     .query("requests")
-    .withIndex("event", (q) => q.eq("eventId", eventId))
-    .collect();
-  return rows
-    .filter(
-      (t) =>
-        !t.archived &&
-        (t.title + " " + t.artist).toLocaleLowerCase().includes(term),
+    .withSearchIndex("title_artist", (q) =>
+      q.search("searchText", term).eq("eventId", eventId).eq("archived", false),
     )
-    .slice(0, 10)
-    .map(({ _id, trackId, title, artist, artwork, url, votes }) => ({
-      _id,
-      votes,
-      trackId,
-      title,
-      artist,
-      artwork,
-      url,
-    }));
+    .take(10);
+  return rows.map(requestTrack);
+}
+
+export async function localResults(
+  ctx: QueryCtx,
+  args: Infer<typeof localSearchArgs>,
+) {
+  const [requested, cached] = await Promise.all([
+    localSearch(ctx, args),
+    cachedSongSearch(ctx, args),
+  ]);
+  return uniqueTracks([...requested, ...cached]);
 }

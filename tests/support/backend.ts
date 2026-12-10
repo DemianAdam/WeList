@@ -18,20 +18,24 @@ export function createBackend() {
 }
 export async function setup() {
   const t = createBackend();
-  const userId = await t.run(async (ctx) => {
+  const { userId, authSessionId } = await t.run(async (ctx) => {
     const userId = await ctx.db.insert("users", {
       email: "admin@welist.local",
     });
     await ctx.db.insert("administrators", { key: "pilot", userId });
+    const authSessionId = await ctx.db.insert("authSessions", {
+      userId,
+      expirationTime: Date.now() + 3600000,
+    });
     for (const token of ["guest", "other"])
       await ctx.db.insert("sessions", {
         hash: digest(token),
         role: "guest",
         expiresAt: Date.now() + 3600000,
       });
-    return userId;
+    return { userId, authSessionId };
   });
-  const admin = t.withIdentity({ subject: userId + "|session" });
+  const admin = t.withIdentity({ subject: `${userId}|${authSessionId}` });
   const eventId = expectData(
     await admin.mutation(api.events.mutations.startEvent, {
       name: "Test night",

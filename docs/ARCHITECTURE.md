@@ -17,7 +17,7 @@ WeList keeps Convex as the database, transaction boundary, and realtime API. Fea
 | `platform/`      | Admin authorization, hashing, rate-limit primitives and their table                         |
 | `contracts/`     | Public command results, search results, operation-specific error unions                     |
 
-`schema.ts` composes feature `tables.ts` exports with Convex Auth tables. Existing table names, fields, indexes, documents, and retention windows are unchanged. Shared track metadata and its validator belong to `music/validators.ts`.
+`schema.ts` composes feature `tables.ts` exports with Convex Auth tables. The request read model adds a vote-order index and a title/artist text index. The booth reads up to 64 event metric shards, with transactional updates from gate and vote operations. Shared track metadata and its validator belong to `music/validators.ts`.
 
 ## File roles and dependency direction
 
@@ -65,4 +65,4 @@ Root `auth.ts`, `http.ts`, schema/configuration files, and cron registration rem
 4. Add behavior/concurrency tests using `tests/support/backend.ts`; test response translation in `tests/adapters/` when the UI boundary changes.
 5. Regenerate Convex bindings, update callers, and run typecheck, lint, tests, build, and local browser flows.
 
-Release the renamed API and updated frontend in a coordinated maintenance window. Stop new traffic and drain existing scheduled jobs, deploy backend and frontend, require clients to reload, and verify new endpoints on an isolated staging deployment before resuming traffic. Roll back backend/frontend together if needed; stored data requires no migration. Preserve historical test reports, whose endpoint names describe the code tested at that time.
+Release the renamed API and updated frontend in a coordinated maintenance window. Stop new traffic and drain existing scheduled jobs, deploy backend and frontend, require clients to reload, and verify new endpoints on an isolated staging deployment before resuming traffic. Roll back backend/frontend together if needed; the idempotent request/participation backfill must complete before opening the new frontend. Rollback keeps the additive schema and preserves existing votes. Preserve historical test reports, whose endpoint names describe the code tested at that time.

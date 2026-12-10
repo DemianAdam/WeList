@@ -27,3 +27,6 @@ dist-ssr
 !.env.example
 test-results/
 playwright-report/
+/catalog/bin/
+/catalog/obj/
+/catalog/__pycache__/

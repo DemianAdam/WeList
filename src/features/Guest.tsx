@@ -2,13 +2,15 @@ import { useSongSearch } from "../hooks/useSongSearch";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useData, isDemo } from "../data/context";
 import { Modal } from "../components/Modal";
-import { TrackRow } from "../components/TrackRow";
-import { CommandError, type Track } from "../data/types";
+import { TrackCredit, TrackRow } from "../components/TrackRow";
+import { CommandError, type Track, type TrackPages } from "../data/types";
 type PendingVote = {
   eventId: string;
   trackId: string;
   title: string;
   artist: string;
+  provider?: Track["provider"];
+  url?: string;
   phase: "gate" | "uncertain" | "retry";
 };
 const PENDING_KEY = "welist-pending-vote";
@@ -25,14 +27,27 @@ function readPending(): PendingVote | null {
     )
       return null;
     return {
-      ...value,
+      eventId: value.eventId,
+      trackId: value.trackId,
+      title: value.title,
+      artist: value.artist,
+      provider:
+        value.provider === "spotify" ||
+        value.provider === "massivemusic" ||
+        value.provider === "musicbrainz"
+          ? value.provider
+          : undefined,
+      url:
+        typeof value.url === "string" && value.url.startsWith("https://")
+          ? value.url
+          : undefined,
       phase: value.phase === "retry" ? "uncertain" : value.phase,
     };
   } catch {
     return null;
   }
 }
-export function Guest() {
+export function Guest({ ranking }: { ranking?: TrackPages }) {
   const {
     event,
     participation: p,
@@ -42,7 +57,7 @@ export function Guest() {
     search,
     connected,
     loading,
-    loadMore,
+    eventUnavailable,
     sessionExpired,
   } = useData();
   const [query, setQuery] = useState("");
@@ -79,19 +94,19 @@ export function Guest() {
   const seen = useRef<string | null>(null);
   const id = event?.id;
   const active =
+    ranking?.tracks ??
     event?.tracks
       .filter((t) => !t.archived)
-      .sort((a, b) => b.votes - a.votes) || [];
+      .sort((a, b) => b.votes - a.votes) ??
+    [];
   const q = query.trim().toLocaleLowerCase();
   const local = active.filter((t) =>
     (t.title + " " + t.artist).toLocaleLowerCase().includes(q),
   );
   const searchKey = JSON.stringify([id, q]);
-  const needsSearch = !!id && q.length >= 2;
+  const needsSearch =
+    !!event?.live && connected && !eventUnavailable && q.length >= 2;
   const forceSearch = expandedSearch === searchKey;
-  useEffect(() => {
-    if (id && q) loadMore?.(1000);
-  }, [id, q, loadMore]);
   useEffect(() => {
     if (id && seen.current === null) {
       seen.current = id;
@@ -110,13 +125,21 @@ export function Guest() {
       setMessage("Tu sesión venció. Vuelve a participar.");
       return;
     }
-    if (loading || !pending) return;
+    if (loading || !connected || eventUnavailable || !pending) return;
     if (!event?.live || pending.eventId !== event.id) {
       savePending(null);
       setGateError("");
       setMessage("El evento terminó o cambió. Tu voto pendiente se canceló.");
     }
-  }, [loading, event?.id, event?.live, pending, sessionExpired]);
+  }, [
+    loading,
+    connected,
+    eventUnavailable,
+    event?.id,
+    event?.live,
+    pending,
+    sessionExpired,
+  ]);
   useEffect(() => {
     if (
       pending &&
@@ -138,27 +161,36 @@ export function Guest() {
     search,
   );
   async function submit(track: Track) {
-    if (!event || ack !== event.id) return;
+    if (
+      !event?.live ||
+      !connected ||
+      eventUnavailable ||
+      ack !== event.id ||
+      pendingRef.current ||
+      submitting.current
+    )
+      return;
+    const selection: PendingVote = {
+      eventId: event.id,
+      trackId: track.id,
+      title: track.title,
+      artist: track.artist,
+      provider: track.provider,
+      url: track.url,
+      phase: p.unlocked ? "uncertain" : "gate",
+    };
+    savePending(selection);
+    setGateError("");
     if (!p.unlocked) {
-      savePending({
-        eventId: event.id,
-        trackId: track.id,
-        title: track.title,
-        artist: track.artist,
-        phase: "gate",
-      });
-      setGateError("");
       setFailedProfiles([]);
       return;
     }
+    submitting.current = true;
     setBusy(track.id);
     try {
-      setMessage(
-        await execute({ kind: "vote", eventId: event.id, trackId: track.id }),
-      );
-    } catch (e) {
-      setMessage(e instanceof Error ? e.message : "No se pudo votar.");
+      await submitPending(selection);
     } finally {
+      submitting.current = false;
       setBusy("");
     }
   }
@@ -214,6 +246,9 @@ export function Guest() {
       if (e instanceof CommandError && e.code === "DUPLICATE") {
         savePending(null);
         setMessage("Ya votaste esta canción.");
+      } else if (e instanceof CommandError && e.code === "GATE_REQUIRED") {
+        savePending({ ...selection, phase: "gate" });
+        setGateError(e.message);
       } else if (
         e instanceof CommandError &&
         [
@@ -222,6 +257,7 @@ export function Guest() {
           "EXHAUSTED",
           "EVENT_CLOSED",
           "SESSION_EXPIRED",
+          "RATE_LIMITED",
         ].includes(e.code)
       ) {
         savePending(null);
@@ -286,16 +322,20 @@ export function Guest() {
       setBusy("");
     }
   }
-  if (loading)
+  if (loading || eventUnavailable || (!event?.live && !connected))
     return (
       <div className="empty" role="status">
-        Conectando con la noche…
+        {eventUnavailable || !connected
+          ? "Reconectando con la noche…"
+          : "Conectando con la noche…"}
       </div>
     );
   const ids = new Set(local.map((track) => track.id));
   const rows = q
     ? [...local, ...results.filter((track) => !ids.has(track.id))]
     : active;
+  const hasMore =
+    !q && ranking ? ranking.status === "CanLoadMore" : rows.length > limit;
   return (
     <div className="guest">
       <section className="guest-intro">
@@ -324,6 +364,7 @@ export function Guest() {
                       <div>
                         <strong>{track.title}</strong>
                         <span>{track.artist}</span>
+                        <TrackCredit track={track} />
                       </div>
                       <span
                         className={
@@ -384,39 +425,50 @@ export function Guest() {
                 <button onClick={retrySearch}>Reintentar</button>
               </div>
             )}
-            {rows.slice(0, limit).map((track, index) => (
-              <TrackRow
-                key={track.id}
-                {...{ track, index }}
-                ranked={!q}
-                voted={p.votes.includes(track.id)}
-                disabled={
-                  !connected ||
-                  !!busy ||
-                  p.votes.includes(track.id) ||
-                  p.votes.length >= 3 ||
-                  ack !== event.id
-                }
-                pending={busy === track.id}
-                onClick={() => void submit(track)}
-              />
-            ))}
-            {!searching && !rows.length && !searchError && (
-              <div className="empty">
-                {q
-                  ? "No encontramos esa canción. Prueba otro título o artista."
-                  : "La pista espera tu primera canción."}
-              </div>
+            {(q || !ranking ? rows.slice(0, limit) : rows).map(
+              (track, index) => (
+                <TrackRow
+                  key={track.id}
+                  {...{ track, index }}
+                  ranked={!q}
+                  voted={p.votes.includes(track.id)}
+                  disabled={
+                    !connected ||
+                    !!busy ||
+                    p.votes.includes(track.id) ||
+                    p.votes.length >= 3 ||
+                    ack !== event.id
+                  }
+                  pending={busy === track.id}
+                  onClick={() => void submit(track)}
+                />
+              ),
             )}
-            {rows.length >= limit && limit < 1000 && (
+            {!q && ranking?.status === "LoadingFirstPage" && (
+              <p role="status">Cargando canciones…</p>
+            )}
+            {!searching &&
+              !rows.length &&
+              !searchError &&
+              (q || ranking?.status !== "LoadingFirstPage") && (
+                <div className="empty">
+                  {q
+                    ? "No encontramos esa canción. Prueba otro título o artista."
+                    : "La pista espera tu primera canción."}
+                </div>
+              )}
+            {hasMore && (
               <button
                 onClick={() => {
-                  setLimit(limit + 50);
-                  loadMore?.(limit + 50);
+                  if (!q && ranking) ranking.loadMore(50);
+                  else setLimit(limit + 50);
                 }}
               >
                 Cargar más
               </button>
+            )}
+            {!q && ranking?.status === "LoadingMore" && (
+              <p role="status">Cargando más canciones…</p>
             )}
             {q && local.length === 0 && isDemo && (
               <p className="hint">
@@ -431,11 +483,16 @@ export function Guest() {
         </div>
       )}
       {pending &&
+        busy !== pending.trackId &&
         event?.live &&
         pending.eventId === event.id &&
         ack === event.id && (
           <Modal
-            title="Conecta con la noche"
+            title={
+              pending.phase === "gate"
+                ? "Conecta con la noche"
+                : "Tu voto pendiente"
+            }
             onClose={() => {
               if (!submitting.current) {
                 savePending(null);
@@ -444,40 +501,45 @@ export function Guest() {
               }
             }}
           >
-            <div className="eyebrow">CONECTA CON LA NOCHE</div>
-            <h2>
-              {event.profiles.length === 1 ? "Un perfil." : "Dos perfiles."}
-              <br />
-              Tres oportunidades.
-            </h2>
-            <p>
-              Visita{" "}
-              {event.profiles.length === 1 ? "el perfil" : "ambos perfiles"} y
-              vuelve para participar.
-            </p>
+            {pending.phase === "gate" && (
+              <>
+                <div className="eyebrow">CONECTA CON LA NOCHE</div>
+                <h2>
+                  {event.profiles.length === 1 ? "Un perfil." : "Dos perfiles."}
+                  <br />
+                  Tres oportunidades.
+                </h2>
+                <p>
+                  Visita{" "}
+                  {event.profiles.length === 1 ? "el perfil" : "ambos perfiles"}{" "}
+                  y vuelve para participar.
+                </p>
+                {event.profiles.map((handle, index) => (
+                  <div key={handle}>
+                    <a
+                      className="profile"
+                      href={"https://www.instagram.com/" + handle + "/"}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => void profile(index)}
+                    >
+                      @{handle}
+                      <span>{p.clicks.includes(index) ? "✓" : "↗"}</span>
+                    </a>
+                    {failedProfiles.includes(index) && (
+                      <p role="alert">
+                        No se pudo registrar la visita. Vuelve a tocar @{handle}{" "}
+                        para intentarlo nuevamente.
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </>
+            )}
             <p>
               Tu voto: <strong>{pending.title}</strong> — {pending.artist}
             </p>
-            {event.profiles.map((handle, index) => (
-              <div key={handle}>
-                <a
-                  className="profile"
-                  href={"https://www.instagram.com/" + handle + "/"}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => void profile(index)}
-                >
-                  @{handle}
-                  <span>{p.clicks.includes(index) ? "✓" : "↗"}</span>
-                </a>
-                {failedProfiles.includes(index) && (
-                  <p role="alert">
-                    No se pudo registrar la visita. Vuelve a tocar @{handle}{" "}
-                    para intentarlo nuevamente.
-                  </p>
-                )}
-              </div>
-            ))}
+            <TrackCredit track={pending} />
             {gateError && <p role="alert">{gateError}</p>}
             {pending.phase === "uncertain" ? (
               <button
@@ -506,10 +568,9 @@ export function Guest() {
                     : "Continuar"}
               </button>
             )}
-            <small>
-             Al continuar, se enviará tu
-              voto.
-            </small>
+            {pending.phase === "gate" && (
+              <small>Al continuar, se enviará tu voto.</small>
+            )}
           </Modal>
         )}
       {event?.live && ack !== null && ack !== event.id && (

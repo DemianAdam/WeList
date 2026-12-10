@@ -3,8 +3,11 @@ import { DataProvider } from "./data/provider";
 import { isDemo, useData } from "./data/context";
 import { Guest } from "./features/Guest";
 import { Booth } from "./features/Booth";
+import { CloudBooth, CloudGuest } from "./data/rankings";
+import { Privacy } from "./features/Privacy";
 function Layout() {
-  const { connected } = useData();
+  const { connected, eventUnavailable } = useData();
+  const live = connected && !eventUnavailable;
   return (
     <>
       {isDemo && (
@@ -19,15 +22,19 @@ function Layout() {
           <i>↗</i>
         </Link>
         <nav>
-          <span className={"live " + (!connected ? "offline" : "")}>
-            {connected ? "● En vivo" : "● Reconectando"}
+          <span className={"live " + (!live ? "offline" : "")}>
+            {live ? "● En vivo" : "● Reconectando"}
           </span>
         </nav>
       </header>
       <main>
         <Routes>
-          <Route path="/" element={<Guest />} />
-          <Route path="/dj-booth" element={<Booth />} />
+          <Route path="/" element={isDemo ? <Guest /> : <CloudGuest />} />
+          <Route
+            path="/dj-booth"
+            element={isDemo ? <Booth /> : <CloudBooth />}
+          />
+          <Route path="/privacidad" element={<Privacy />} />
           <Route
             path="*"
             element={
@@ -40,6 +47,7 @@ function Layout() {
       </main>
       <footer>
         <span className="logo">welist</span>
+        <Link to="/privacidad">Privacidad</Link>
       </footer>
     </>
   );

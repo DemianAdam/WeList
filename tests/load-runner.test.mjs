@@ -1,15 +1,37 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
+  matchMusicBrainzRecording,
+  qualificationFixture,
+} from "../scripts/catalog-matching.mjs";
+import {
   assertStaging,
   bounded,
   evaluate,
+  isReleaseWorkload,
   measure,
   observeCheckpoints,
   paceBatches,
   requireOk,
   summarize,
 } from "../scripts/load-core.mjs";
+
+it("prefers the full credit and leaves same-credit versions for review", () => {
+  const fixture = { title: "Aprenderás A Llorar", artist: "Los Palmeras" };
+  const track = { ...fixture, trackId: "musicbrainz:original" };
+  const duet = { ...track, artist: "Los Palmeras & Los Nocheros" };
+  const alternate = { ...track, trackId: "musicbrainz:alternate" };
+  expect(matchMusicBrainzRecording([duet, track], fixture)).toEqual(track);
+  expect(
+    matchMusicBrainzRecording([track, alternate], fixture),
+  ).toBeUndefined();
+  expect(
+    matchMusicBrainzRecording([track, alternate], {
+      ...fixture,
+      reviewedRecordingTrackId: alternate.trackId,
+    }),
+  ).toEqual(alternate);
+});
 
 const valid = () => ({
   records: [{ kind: "session", ok: true, ms: 100 }],
@@ -20,7 +42,64 @@ const valid = () => ({
   arrivals: [100],
   expectedObservations: 1,
 });
+
+it("requires a disposition for each chart rank and never infers an unresolved match", () => {
+  const trackId = "welist:2c7fdebf-8e33-4a20-aace-e6dc44ab03a4";
+  const reviewed = {
+    rank: 1,
+    query: "Canción La Banda",
+    title: "Canción",
+    artist: "La Banda",
+    reviewedRecordingTrackId: trackId,
+    evidence: "https://example.com/release",
+  };
+  const pending = {
+    ...reviewed,
+    reviewedRecordingTrackId: null,
+    reason: "The recording version remains unresolved.",
+  };
+  const chart = {
+    chartDate: "2026-12-08",
+    source: "https://example.com/chart",
+    tracks: [
+      reviewed,
+      ...Array.from({ length: 199 }, (_, index) => ({
+        ...pending,
+        rank: index + 2,
+      })),
+    ],
+  };
+  expect(qualificationFixture(chart, "top200")).toMatchObject({
+    count: 200,
+    required: 180,
+  });
+  expect(matchMusicBrainzRecording([{ trackId }], reviewed)).toEqual({
+    trackId,
+  });
+  expect(matchMusicBrainzRecording([{ trackId }], pending)).toBeUndefined();
+  chart.tracks[1].reason = "";
+  expect(() => qualificationFixture(chart, "top200")).toThrow("200");
+});
 describe("load runner acceptance", () => {
+  it("requires 700 guests in each scenario for a mixed catalog release workload", () => {
+    const workload = {
+      repeats: 3,
+      holdMs: 300000,
+      scenarios: ["paced", "burst", "connected"],
+      sizes: { paced: 700, burst: 700, connected: 700 },
+      thresholds: { latencyMs: 2000, deliveryMs: 2000 },
+      mixedCatalog: true,
+    };
+    expect(isReleaseWorkload(workload)).toBe(true);
+    for (const scenario of workload.scenarios) {
+      expect(
+        isReleaseWorkload({
+          ...workload,
+          sizes: { ...workload.sizes, [scenario]: 699 },
+        }),
+      ).toBe(false);
+    }
+  });
   it("uses the shared redacting recorder for registration diagnostics", async () => {
     const records = [];
     const operationId = "12345678-1234-4234-8234-123456789abc";
@@ -133,6 +212,17 @@ describe("load runner acceptance", () => {
       }),
     ).toContain("session p95 exceeds 2000ms");
     expect(evaluate(valid())).toEqual([]);
+  });
+  it("requires all planned snapshot searches within the p95 target", () => {
+    const result = { ...valid(), expectedCatalogSearches: 2 };
+    expect(evaluate(result)).toContain("Missing successful snapshot searches");
+    result.records.push(
+      { kind: "musicbrainz-search", ok: true, ms: 1500 },
+      { kind: "musicbrainz-search", ok: true, ms: 2100 },
+    );
+    expect(evaluate(result)).toEqual(["Catalog search p95 exceeds 2000ms"]);
+    result.records.at(-1).ms = 2000;
+    expect(evaluate(result)).toEqual([]);
   });
   it("counts coalesced updates once per client and checkpoint", () => {
     const seen = new Set(),

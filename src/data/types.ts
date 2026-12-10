@@ -6,7 +6,13 @@ export type Track = {
   votes: number;
   archived?: number;
   artwork?: string;
+  provider?: "spotify" | "massivemusic" | "musicbrainz";
   url?: string;
+};
+export type TrackPages = {
+  tracks: Track[];
+  status: "LoadingFirstPage" | "CanLoadMore" | "LoadingMore" | "Exhausted";
+  loadMore: (count: number) => void;
 };
 export type SearchResult = { tracks: Track[]; error?: string };
 export class CommandError extends Error {
@@ -44,10 +50,12 @@ export type Snapshot = {
   admin: boolean;
   authLoading: boolean;
   authError: string | null;
-  providerQuota: "ok" | "paused" | "armed" | "probing";
+  providerQuota:
+    "ok" | "paused" | "armed" | "probing" | "unavailable" | "disabled";
   metrics: Metrics | null;
   connected: boolean;
   loading: boolean;
+  eventUnavailable?: boolean;
   sessionExpired?: number;
 };
 export const emptyParticipation: Participation = {
@@ -64,7 +72,13 @@ export type Command =
   | { kind: "retryProvider" }
   | { kind: "start"; name: string; profiles: string[] }
   | { kind: "end"; eventId: string }
-  | { kind: "archive"; eventId: string; trackId: string; undo: boolean };
+  | {
+      kind: "archive";
+      eventId: string;
+      trackId: string;
+      requestId?: string;
+      undo: boolean;
+    };
 export interface Adapter {
   getSnapshot: () => Snapshot;
   subscribe: (listener: () => void) => () => void;
@@ -76,7 +90,6 @@ export interface Adapter {
     term: string,
     force?: boolean,
   ) => Promise<SearchResult>;
-  loadMore?: (limit: number) => void;
   setAuthState?: (authenticated: boolean, loading: boolean) => void;
   dispose: () => void;
 }
