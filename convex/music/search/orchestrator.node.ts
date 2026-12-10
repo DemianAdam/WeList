@@ -13,21 +13,10 @@ import { searchMassiveMusic } from "../massivemusic.node";
 import { musicBrainzTimeoutMs, searchMusicBrainz } from "../musicbrainz.node";
 import { normalizeTerm, uniqueTracks } from "./normalization";
 import type { Infer } from "convex/values";
-import { api, internal } from "../../_generated/api";
+import { internal } from "../../_generated/api";
 import type { ActionCtx } from "../../_generated/server";
 import { success, failure } from "../../contracts/results";
-import type { localActionArgs, searchArgs } from "./validators";
-export async function localSearch(
-  ctx: ActionCtx,
-  { token, eventId, term }: Infer<typeof localActionArgs>,
-): Promise<SearchResult> {
-  return ctx.runMutation(api.music.search.mutations.localSearch, {
-    token,
-    eventId,
-    term,
-  });
-}
-
+import type { searchArgs } from "./validators";
 export async function search(
   ctx: ActionCtx,
   { token, eventId, term, force }: Infer<typeof searchArgs>,

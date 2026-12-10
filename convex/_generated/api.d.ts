@@ -31,6 +31,7 @@ import type * as music_search_actions from "../music/search/actions.js";
 import type * as music_search_admission from "../music/search/admission.js";
 import type * as music_search_cache from "../music/search/cache.js";
 import type * as music_search_leases from "../music/search/leases.js";
+import type * as music_search_local from "../music/search/local.js";
 import type * as music_search_lookup from "../music/search/lookup.js";
 import type * as music_search_mutations from "../music/search/mutations.js";
 import type * as music_search_normalization from "../music/search/normalization.js";
@@ -99,6 +100,7 @@ declare const fullApi: ApiFromModules<{
   "music/search/admission": typeof music_search_admission;
   "music/search/cache": typeof music_search_cache;
   "music/search/leases": typeof music_search_leases;
+  "music/search/local": typeof music_search_local;
   "music/search/lookup": typeof music_search_lookup;
   "music/search/mutations": typeof music_search_mutations;
   "music/search/normalization": typeof music_search_normalization;

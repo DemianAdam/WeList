@@ -432,8 +432,8 @@ async function run(scenario, repeat) {
       Promise.allSettled(
         clients.map((client, i) =>
           measure(result.records, "cached-search", async () => {
-            const response = await client.mutation(
-              api.music.search.mutations.localSearch,
+            const response = await client.action(
+              api.music.search.local.search,
               {
                 token: tokens[i],
                 eventId: event._id,

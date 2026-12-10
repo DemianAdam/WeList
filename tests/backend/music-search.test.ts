@@ -205,7 +205,7 @@ it("validates and rate-limits the local search stage independently", async () =>
   for (let i = 0; i < 30; i++)
     expect(
       expectData(
-        await t.mutation(api.music.search.mutations.localSearch, {
+        await t.action(api.music.search.local.search, {
           token: "guest",
           eventId,
           term: "song",

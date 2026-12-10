@@ -49,7 +49,7 @@ describe("cloud DJ session state", () => {
       expect(search.error).toBe(
         "Búsqueda no disponible. Inténtalo en un momento.",
       );
-      client.mutation.mockResolvedValueOnce({
+      client.action.mockResolvedValueOnce({
         ok: false,
         error: { code: "RATE_LIMITED" },
       });

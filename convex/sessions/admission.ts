@@ -38,10 +38,17 @@ export function guestAdmissionConfig() {
 }
 
 export async function admitGuest(ctx: MutationCtx) {
+  const config = guestAdmissionConfig();
   const limiter = new RateLimiter(components.rateLimiter, {
-    guestRegistration: guestAdmissionConfig(),
+    guestRegistration: config,
   });
-  const result = await limiter.limit(ctx, "guestRegistration");
+  const first = await limiter.limit(ctx, "guestRegistration");
+  // A depleted random sample can miss free credits in other shards.
+  // Rejections consume no credits, so one resample keeps the same budget.
+  const result =
+    !first.ok && config.shards > 1
+      ? await limiter.limit(ctx, "guestRegistration")
+      : first;
   return {
     ok: result.ok,
     retryAfterMs: Math.max(1, Math.ceil(result.retryAfter ?? 1)),
