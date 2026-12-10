@@ -43,6 +43,12 @@ it("uses the snapshot service only with its dedicated token and preserves reques
           artist: "La Banda",
           releaseMbid: coverId,
         },
+        {
+          supplementId: albumId,
+          title: "Mi canción (remix)",
+          artist: "La Banda",
+          releaseMbid: coverId,
+        },
       ],
     }),
   );
@@ -62,8 +68,15 @@ it("uses the snapshot service only with its dedicated token and preserves reques
         trackId,
         artwork: `https://coverartarchive.org/release/${coverId}/front-250`,
       },
+      {
+        trackId: `welist:${albumId}`,
+        provider: "musicbrainz",
+        title: "Mi canción (remix)",
+      },
     ],
   });
+  expect(result.tracks[1]).not.toHaveProperty("artwork");
+  expect(result.tracks[1]).not.toHaveProperty("url");
   const [[url, options]] = fetcher.mock.calls;
   expect(url.href).toBe("https://catalog.welist.com.ar/v1/search");
   expect(options).toMatchObject({ method: "POST", redirect: "error" });
@@ -84,6 +97,23 @@ it("uses the snapshot service only with its dedicated token and preserves reques
   expect(
     await t.query(api.requests.queries.leaderboard, { eventId, limit: 50 }),
   ).toMatchObject([{ trackId, votes: 1 }]);
+  const supplementTrackId = `welist:${albumId}`;
+  expect(
+    (
+      await t.mutation(api.requests.mutations.requestOrVote, {
+        token: "guest",
+        eventId,
+        trackId: supplementTrackId,
+      })
+    ).ok,
+  ).toBe(true);
+  expect(
+    await t.query(api.requests.queries.leaderboard, { eventId, limit: 50 }),
+  ).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ trackId: supplementTrackId, votes: 1 }),
+    ]),
+  );
 });
 
 it("searches title and credited artist, coalesces misses, and keeps the same request when covers are disabled", async () => {

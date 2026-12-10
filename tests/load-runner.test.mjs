@@ -1,6 +1,9 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { matchMusicBrainzRecording } from "../scripts/catalog-matching.mjs";
+import {
+  matchMusicBrainzRecording,
+  qualificationFixture,
+} from "../scripts/catalog-matching.mjs";
 import {
   assertStaging,
   bounded,
@@ -38,6 +41,44 @@ const valid = () => ({
   expectedVotes: 3,
   arrivals: [100],
   expectedObservations: 1,
+});
+
+it("requires a disposition for each chart rank and never infers an unresolved match", () => {
+  const trackId = "welist:2c7fdebf-8e33-4a20-aace-e6dc44ab03a4";
+  const reviewed = {
+    rank: 1,
+    query: "Canción La Banda",
+    title: "Canción",
+    artist: "La Banda",
+    reviewedRecordingTrackId: trackId,
+    evidence: "https://example.com/release",
+  };
+  const pending = {
+    ...reviewed,
+    reviewedRecordingTrackId: null,
+    reason: "The recording version remains unresolved.",
+  };
+  const chart = {
+    chartDate: "2026-12-08",
+    source: "https://example.com/chart",
+    tracks: [
+      reviewed,
+      ...Array.from({ length: 199 }, (_, index) => ({
+        ...pending,
+        rank: index + 2,
+      })),
+    ],
+  };
+  expect(qualificationFixture(chart, "top200")).toMatchObject({
+    count: 200,
+    required: 180,
+  });
+  expect(matchMusicBrainzRecording([{ trackId }], reviewed)).toEqual({
+    trackId,
+  });
+  expect(matchMusicBrainzRecording([{ trackId }], pending)).toBeUndefined();
+  chart.tracks[1].reason = "";
+  expect(() => qualificationFixture(chart, "top200")).toThrow("200");
 });
 describe("load runner acceptance", () => {
   it("requires 700 guests in each scenario for a mixed catalog release workload", () => {

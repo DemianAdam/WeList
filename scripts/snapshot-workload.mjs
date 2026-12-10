@@ -4,7 +4,7 @@ import { comparable } from "./catalog-matching.mjs";
 export const snapshotSearchCount = 3000;
 export const snapshotSearchesPerSecond = 50;
 
-export function snapshotQueries(database, snapshot) {
+export function snapshotQueries(database, snapshot, supplementQueries = []) {
   const db = new DatabaseSync(database, { readOnly: true });
   try {
     const metadata = db
@@ -20,6 +20,9 @@ export function snapshotQueries(database, snapshot) {
     );
     const { last } = db.prepare("SELECT max(id) AS last FROM recordings").get();
     const queries = new Set([
+      ...supplementQueries.filter(
+        (query) => query.length >= 2 && query.length <= 100,
+      ),
       "la",
       "los",
       "el",

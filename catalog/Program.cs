@@ -34,7 +34,11 @@ builder.WebHost.ConfigureKestrel(options =>
 });
 
 var tokenDigest = SHA256.HashData(Encoding.UTF8.GetBytes(token));
-var catalog = new CatalogDatabase(path);
+var supplementPath = builder.Configuration["Catalog:Supplement"];
+var supplement = string.IsNullOrWhiteSpace(supplementPath) ? null : CatalogSupplement.Load(supplementPath);
+var catalog = new CatalogDatabase(path, supplement);
+if (supplement is not null)
+    catalog.GetSnapshot();
 using var limiter = new ConcurrencyLimiter(new ConcurrencyLimiterOptions
 {
     PermitLimit = permitLimit,

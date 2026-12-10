@@ -1,7 +1,12 @@
 import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { parseArgs } from "node:util";
 import { paceBatches, summarize } from "./load-core.mjs";
-import { comparable, matchMusicBrainzRecording } from "./catalog-matching.mjs";
+import {
+  comparable,
+  matchMusicBrainzRecording,
+  qualificationFixture,
+} from "./catalog-matching.mjs";
 import {
   snapshotQueries,
   snapshotSearchesPerSecond,
@@ -10,6 +15,8 @@ import {
 const { values } = parseArgs({
   options: {
     database: { type: "string" },
+    supplement: { type: "string" },
+    suite: { type: "string", default: "regression" },
     fixture: {
       type: "string",
       default: "docs/fixtures/spotify-argentina-top-30-2026-11-23.json",
@@ -27,9 +34,13 @@ if (
 )
   throw Error("Supply --database, a loopback origin and Catalog__Token.");
 
-const fixtures = JSON.parse(await readFile(values.fixture, "utf8"));
-if (!Array.isArray(fixtures) || fixtures.length !== 30)
-  throw Error("Expected the 30-song Argentina fixture.");
+const { suite } = values;
+if (!["regression", "top200", "rehearsal"].includes(suite))
+  throw Error("Choose regression, top200, or rehearsal.");
+const { fixtures, required, chartDate, chartSource } = qualificationFixture(
+  JSON.parse(await readFile(values.fixture, "utf8")),
+  suite,
+);
 const headers = {
   Authorization: `Bearer ${token}`,
   "Content-Type": "application/json",
@@ -42,6 +53,10 @@ if (!ready.ok)
   throw Error(`Catalog readiness failed with HTTP ${ready.status}.`);
 const report = {
   snapshot: await ready.json(),
+  suite,
+  required,
+  chartDate,
+  chartSource,
   quality: [],
   variants: [],
   load: null,
@@ -68,6 +83,9 @@ for (const fixture of fixtures) {
   } catch (error) {
     report.quality.push({
       query: fixture.query,
+      expectedTrackId: fixture.reviewedRecordingTrackId,
+      evidence: fixture.evidence,
+      reason: fixture.reason,
       match: null,
       candidates: [],
       error: failureReason(error),
@@ -79,13 +97,18 @@ for (const fixture of fixtures) {
   const match = matchMusicBrainzRecording(
     candidates.map((recording) => ({
       ...recording,
-      trackId: `musicbrainz:${recording.recordingMbid}`,
+      trackId: recording.recordingMbid
+        ? `musicbrainz:${recording.recordingMbid}`
+        : `welist:${recording.supplementId}`,
     })),
     fixture,
   );
   report.quality.push({
     query: fixture.query,
-    match: match?.recordingMbid ?? null,
+    expectedTrackId: fixture.reviewedRecordingTrackId,
+    evidence: fixture.evidence,
+    reason: fixture.reason,
+    match: match?.trackId ?? null,
     candidates,
     ms,
   });
@@ -118,13 +141,32 @@ for (const query of [
 await mkdir(values.output, { recursive: true });
 const save = () =>
   writeFile(
-    `${values.output}/qualification.json`,
+    `${values.output}/qualification${suite === "regression" ? "" : `-${suite}`}.json`,
     JSON.stringify(report, null, 2),
   );
 await save();
 
 if (!values["quality-only"]) {
-  const queries = snapshotQueries(values.database, report.snapshot);
+  const supplement = values.supplement
+    ? await readFile(values.supplement)
+    : null;
+  if (
+    (supplement && createHash("sha256").update(supplement).digest("hex")) !==
+    (report.snapshot.supplementSha256 ?? null)
+  )
+    throw Error(
+      "Supply the exact served supplement with --supplement when generating a mixed workload.",
+    );
+  const supplementQueries = supplement
+    ? JSON.parse(supplement).tracks.map(({ title, artist }) =>
+        comparable(`${title} ${artist}`),
+      )
+    : [];
+  const queries = snapshotQueries(
+    values.database,
+    report.snapshot,
+    supplementQueries,
+  );
   await writeFile(`${values.output}/workload.json`, JSON.stringify(queries));
   const latencies = [];
   const failures = {};
@@ -157,7 +199,9 @@ if (!values["quality-only"]) {
   };
 }
 report.passed =
-  report.matches >= 27 &&
+  (required === null
+    ? report.quality.every(({ error }) => !error)
+    : report.matches >= required) &&
   report.variants.every(({ found }) => found) &&
   (values["quality-only"] ||
     (report.load.count === report.load.requests && report.load.p95Ms <= 2000));

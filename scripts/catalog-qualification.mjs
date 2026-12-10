@@ -3,18 +3,29 @@ import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { api } from "../convex/_generated/api.js";
 import { assertStaging, bounded, requireOk, sleep } from "./load-core.mjs";
-import { matchMusicBrainzRecording } from "./catalog-matching.mjs";
+import {
+  matchMusicBrainzRecording,
+  qualificationFixture,
+} from "./catalog-matching.mjs";
 
 const { values } = parseArgs({
   options: {
     file: { type: "string" },
+    suite: { type: "string", default: "regression" },
     provider: { type: "string", default: "massivemusic" },
     "requests-per-minute": { type: "string", default: "10" },
   },
 });
 const url = process.env.WELIST_STAGING_URL;
 const rpm = Number(values["requests-per-minute"]);
-const provider = values.provider;
+const { provider, suite } = values;
+if (
+  !["regression", "top200", "rehearsal"].includes(suite) ||
+  (provider !== "musicbrainz" && suite !== "regression")
+)
+  throw Error(
+    "Choose regression, top200, or rehearsal. The latter two require MusicBrainz.",
+  );
 if (!["massivemusic", "musicbrainz"].includes(provider))
   throw Error("Expected --provider massivemusic or musicbrainz.");
 const normalize = (value) =>
@@ -25,42 +36,29 @@ if (
   process.env.WELIST_STAGING_ACK !== "true"
 ) {
   console.error(
-    "Set the isolated staging URL and acknowledgment, and pass --file with 30 client-selected searches.",
+    "Set the isolated staging URL and acknowledgment, and pass --file for the selected qualification suite.",
   );
   process.exit(1);
 }
 if (!Number.isSafeInteger(rpm) || rpm < 1 || rpm > 60)
   throw Error("Use a verified requests-per-minute value between 1 and 60.");
 
-const fixtures = JSON.parse(await readFile(values.file, "utf8"));
-if (
-  !Array.isArray(fixtures) ||
-  fixtures.length !== 30 ||
-  !fixtures.every(
-    (item) =>
-      typeof item?.query === "string" &&
-      normalize(item.query).length >= 2 &&
-      item.query.length <= 100 &&
-      typeof item.title === "string" &&
-      item.title.trim() &&
-      typeof item.artist === "string" &&
-      item.artist.trim() &&
-      (item.leadArtist === undefined ||
-        (typeof item.leadArtist === "string" && item.leadArtist.trim())) &&
-      (item.reviewedArtworkTrackId === undefined ||
-        typeof item.reviewedArtworkTrackId === "string") &&
-      (item.reviewedRecordingTrackId === undefined ||
-        item.reviewedRecordingTrackId === null ||
-        /^musicbrainz:[0-9a-f-]{36}$/.test(item.reviewedRecordingTrackId)),
-  ) ||
-  new Set(fixtures.map((item) => normalize(item.query))).size !== 30
-)
-  throw Error(
-    "Expected 30 distinct searches with query, title and artist, and valid optional review fields.",
-  );
-
+const { fixtures, count, required, chartDate, chartSource } =
+  qualificationFixture(JSON.parse(await readFile(values.file, "utf8")), suite);
+const output =
+  suite === "regression"
+    ? "test-results/catalog-qualification.json"
+    : `test-results/catalog-qualification-${suite}.json`;
 const client = new ConvexHttpClient(url);
-const report = { provider, results: [], passed: false };
+const report = {
+  provider,
+  suite,
+  chartDate,
+  chartSource,
+  required,
+  results: [],
+  passed: false,
+};
 try {
   const event = await bounded(() =>
     client.query(api.events.queries.currentEvent, {}),
@@ -123,6 +121,9 @@ try {
       report.results.push({
         index: index + 1,
         query: fixture.query,
+        expectedTrackId: fixture.reviewedRecordingTrackId,
+        evidence: fixture.evidence,
+        reason: fixture.reason,
         match: match?.trackId ?? null,
         candidates: musicbrainz
           ? candidates.map(({ trackId, title, artist, artwork, url }) => ({
@@ -142,6 +143,10 @@ try {
     } catch {
       report.results.push({
         index: index + 1,
+        query: fixture.query,
+        expectedTrackId: fixture.reviewedRecordingTrackId,
+        evidence: fixture.evidence,
+        reason: fixture.reason,
         match: null,
         artwork: null,
         artworkReviewed: false,
@@ -159,19 +164,18 @@ try {
     (result) => result.artwork && !result.warning,
   ).length;
   report.passed =
-    (provider === "musicbrainz"
-      ? report.recordingMatches
-      : report.reviewedMatches) >= 27;
+    required === null
+      ? report.results.every(({ warning }) => !warning)
+      : (provider === "musicbrainz"
+          ? report.recordingMatches
+          : report.reviewedMatches) >= required;
 } catch {
   report.error = "Blocked by isolated staging preflight or session issuance.";
 } finally {
   await mkdir("test-results", { recursive: true });
-  await writeFile(
-    "test-results/catalog-qualification.json",
-    JSON.stringify(report, null, 2),
-  );
+  await writeFile(output, JSON.stringify(report, null, 2));
   console.log(
-    `${provider} qualification: ${report.recordingMatches ?? 0}/30 recording matches, ${report.coverUrls ?? 0} cover URLs, ${report.reviewedMatches ?? 0} verified covers. See test-results/catalog-qualification.json.`,
+    `${provider} qualification: ${report.recordingMatches ?? 0}/${count} recording matches, ${report.coverUrls ?? 0} cover URLs, ${report.reviewedMatches ?? 0} verified covers. See ${output}.`,
   );
   if (!report.passed) process.exitCode = 1;
 }

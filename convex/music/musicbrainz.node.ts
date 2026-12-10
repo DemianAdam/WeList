@@ -20,6 +20,7 @@ type Recording = {
 };
 type SnapshotRecording = {
   recordingMbid?: string;
+  supplementId?: string;
   title?: string;
   artist?: string;
   releaseMbid?: string | null;
@@ -136,12 +137,26 @@ function mapSnapshotRecording(
   recording: SnapshotRecording | null,
 ): TrackMetadata | undefined {
   if (
-    typeof recording?.recordingMbid !== "string" ||
-    !mbid.test(recording.recordingMbid) ||
-    typeof recording.title !== "string" ||
+    typeof recording?.title !== "string" ||
     !recording.title.trim() ||
     typeof recording.artist !== "string" ||
     !recording.artist.trim()
+  )
+    return undefined;
+  if (
+    typeof recording.supplementId === "string" &&
+    mbid.test(recording.supplementId) &&
+    recording.recordingMbid == null
+  )
+    return {
+      trackId: `welist:${recording.supplementId.toLowerCase()}`,
+      provider: "musicbrainz",
+      title: recording.title,
+      artist: recording.artist,
+    };
+  if (
+    typeof recording.recordingMbid !== "string" ||
+    !mbid.test(recording.recordingMbid)
   )
     return undefined;
   const id = recording.recordingMbid.toLowerCase();

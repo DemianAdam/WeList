@@ -143,27 +143,53 @@ class CatalogTest(unittest.TestCase):
             self.assertEqual(report["rows"], 2)
             self.assertEqual(report["skipped"], 1)
             database = directory / f'catalog-{report["snapshot"]}.sqlite'
+            supplement = directory / "argentina.json"
+            supplemental_id = "2c7fdebf-8e33-4a20-aace-e6dc44ab03a4"
+            supplement.write_text(json.dumps({
+                "version": "test-v1",
+                "snapshot": report["snapshot"],
+                "tracks": [
+                    {"id": supplemental_id, "title": "De Música Ligera (Remix)", "artist": "Soda Stereo",
+                     "source": "https://example.com/remix"},
+                    {"id": str(uuid5(NAMESPACE_URL, song)), "musicBrainzMbid": song,
+                     "title": "De Música Ligera", "artist": "Soda Stereo", "source": "https://example.com/single"},
+                ],
+            }), encoding="utf-8")
             token = secrets.token_hex(32)
             with socket.socket() as available:
                 available.bind(("127.0.0.1", 0))
                 port = available.getsockname()[1]
-            env = dict(os.environ, Catalog__Database=str(database.resolve()), Catalog__Token=token, Catalog__Port=str(port))
+            env = dict(os.environ, Catalog__Database=str(database.resolve()), Catalog__Token=token,
+                       Catalog__Port=str(port), Catalog__Supplement=str(supplement.resolve()))
             with subprocess.Popen(["dotnet", str(executable)], env=env, stdout=subprocess.DEVNULL) as server:
                 try:
                     ready = self.wait_ready(server, port, token)
                     self.assertEqual(ready["archiveSha256"], report["archiveSha256"])
+                    self.assertEqual(ready["supplementVersion"], "test-v1")
+                    self.assertEqual(ready["supplementSha256"], hashlib.sha256(supplement.read_bytes()).hexdigest())
                     with self.assertRaises(HTTPError) as unauthorized:
                         self.request(port, "/v1/search", "wrong", "Soda")
                     self.assertEqual(unauthorized.exception.code, 401)
                     unauthorized.exception.close()
                     exact = self.request(port, "/v1/search", token, "De musica ligera")
                     self.assertEqual(exact["recordings"][0]["recordingMbid"], song)
+                    self.assertEqual(sum(row["recordingMbid"] == song for row in exact["recordings"]), 1)
+                    remix = self.request(port, "/v1/search", token, "Soda Stereo musica ligera remi")["recordings"][0]
+                    self.assertEqual(remix["supplementId"], supplemental_id)
+                    self.assertIsNone(remix["recordingMbid"])
                     prefix = self.request(port, "/v1/search", token, 'Soda músic* "')
                     self.assertEqual(prefix["recordings"][0]["releaseMbid"], release)
                     self.assertEqual(self.request(port, "/v1/search", token, "!!!")["recordings"], [])
                 finally:
                     server.terminate()
                     server.wait(timeout=10)
+
+            mismatched = json.loads(supplement.read_text(encoding="utf-8"))
+            mismatched["snapshot"] = "wrong-snapshot"
+            supplement.write_text(json.dumps(mismatched), encoding="utf-8")
+            invalid = subprocess.run(["dotnet", str(executable)], env=env, capture_output=True, timeout=10)
+            self.assertNotEqual(invalid.returncode, 0)
+            self.assertIn(b"The supplement targets a different catalog snapshot", invalid.stderr)
 
     @staticmethod
     def request(port, path, token, query=None):

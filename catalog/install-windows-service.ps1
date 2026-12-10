@@ -2,6 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $Database,
+    [string] $Supplement,
     [string] $PublishDirectory = (Join-Path $PSScriptRoot '..\.catalog.local\service'),
     [string] $TokenFile
 )
@@ -10,6 +11,7 @@ $ErrorActionPreference = 'Stop'
 $name = 'WeListCatalog'
 $publishPath = (Resolve-Path -LiteralPath $PublishDirectory).Path
 $databasePath = (Resolve-Path -LiteralPath $Database).Path
+$supplementPath = if ($Supplement) { (Resolve-Path -LiteralPath $Supplement).Path }
 $executable = Join-Path $publishPath 'WeList.Catalog.exe'
 $settingsPath = Join-Path $publishPath 'appsettings.Production.json'
 if (!(Test-Path -LiteralPath $executable -PathType Leaf) -or
@@ -46,10 +48,14 @@ foreach ($principal in @($operator, [Security.Principal.SecurityIdentifier]::new
 $localService = [Security.Principal.SecurityIdentifier]::new('S-1-5-19')
 $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($localService, 'Read', 'Allow'))
 Set-Acl -LiteralPath $settingsPath -AclObject $acl
-@{ Catalog = @{ Database = $databasePath; Token = $token } } |
+$catalog = @{ Database = $databasePath; Token = $token }
+if ($supplementPath) { $catalog.Supplement = $supplementPath }
+foreach ($path in @($databasePath, $supplementPath) | Where-Object { $_ }) {
+    & icacls.exe $path /grant '*S-1-5-19:(R)' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Could not grant the service account read access to $path." }
+}
+@{ Catalog = $catalog } |
     ConvertTo-Json -Depth 3 | Set-Content -LiteralPath $settingsPath -Encoding utf8
-& icacls.exe $databasePath /grant '*S-1-5-19:(R)' | Out-Null
-if ($LASTEXITCODE -ne 0) { throw 'Could not grant the service account read access to the database.' }
 
 if (!$service) {
     $credential = [PSCredential]::new('NT AUTHORITY\LocalService', [Security.SecureString]::new())

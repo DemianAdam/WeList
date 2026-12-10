@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 using SQLitePCL;
 
-sealed partial class CatalogDatabase(string databasePath)
+sealed partial class CatalogDatabase(string databasePath, CatalogSupplement? supplement = null)
 {
     private readonly string _connectionString = new SqliteConnectionStringBuilder
     {
@@ -22,7 +22,15 @@ sealed partial class CatalogDatabase(string databasePath)
         using var reader = command.ExecuteReader();
         if (!reader.Read())
             throw new InvalidOperationException("Catalog has no snapshot metadata.");
-        return new { snapshot = reader.GetString(0), archiveSha256 = reader.GetString(1), rows = reader.GetInt64(2) };
+        var snapshot = reader.GetString(0);
+        if (supplement is not null && supplement.Snapshot != snapshot)
+            throw new InvalidOperationException("The supplement targets a different catalog snapshot.");
+        return new
+        {
+            snapshot, archiveSha256 = reader.GetString(1), rows = reader.GetInt64(2),
+            supplementVersion = supplement?.Version, supplementSha256 = supplement?.Sha256,
+            supplementRows = supplement?.Tracks.Length ?? 0,
+        };
     }
 
     public Recording[] Search(string query, CancellationToken cancellation)
@@ -44,10 +52,23 @@ sealed partial class CatalogDatabase(string databasePath)
             var candidates = ReadCandidates(connection, exactPhrase, phrase, cancellation);
             if (typeahead != exactPhrase)
                 candidates.AddRange(ReadCandidates(connection, typeahead, phrase, cancellation));
+            if (supplement is not null)
+                foreach (var entry in supplement.Tracks)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    var words = entry.SearchWords;
+                    if (!terms.All(word => words.Contains(word) ||
+                        (word == terms[^1] && word.Length >= 3 &&
+                         words.Any(candidate => candidate.StartsWith(word, StringComparison.Ordinal)))))
+                        continue;
+                    var track = new Recording(entry.MusicBrainzMbid?.ToString("D"), entry.Title, entry.Artist,
+                        null, entry.MusicBrainzMbid is null ? entry.Id.ToString("D") : null);
+                    candidates.Add((track, Relevance(track, phrase), double.MaxValue));
+                }
             return candidates.OrderByDescending(row => row.Relevance)
                 .ThenBy(row => row.Score)
-                .ThenBy(row => row.Track.RecordingMbid, StringComparer.Ordinal)
-                .DistinctBy(row => row.Track.RecordingMbid)
+                .ThenBy(row => row.Track.RecordingId, StringComparer.Ordinal)
+                .DistinctBy(row => row.Track.RecordingId)
                 .Take(10)
                 .Select(row => row.Track)
                 .ToArray();
@@ -90,10 +111,12 @@ sealed partial class CatalogDatabase(string databasePath)
     private static int Relevance(Recording track, string query)
     {
         var title = string.Join(' ', Words(track.Title));
-        if (title == query)
-            return 4;
         var artist = Words(track.Artist);
         var artistName = string.Join(' ', artist);
+        if (query == $"{title} {artistName}" || query == $"{artistName} {title}")
+            return 5;
+        if (title == query)
+            return 4;
         if (artistName == query)
             return 3;
         var padded = $" {query} ";
@@ -108,7 +131,7 @@ sealed partial class CatalogDatabase(string databasePath)
         return 0;
     }
 
-    private static string[] Words(string value)
+    internal static string[] Words(string value)
     {
         var normalized = new StringBuilder();
         foreach (var rune in value.Normalize(NormalizationForm.FormD).ToLowerInvariant().EnumerateRunes())
@@ -123,4 +146,8 @@ sealed partial class CatalogDatabase(string databasePath)
     private static partial Regex WordPattern();
 }
 
-sealed record Recording(string RecordingMbid, string Title, string Artist, string? ReleaseMbid);
+sealed record Recording(string? RecordingMbid, string Title, string Artist, string? ReleaseMbid, string? SupplementId = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string RecordingId => RecordingMbid ?? $"welist:{SupplementId}";
+}
