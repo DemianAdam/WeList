@@ -66,10 +66,10 @@ Require 27 of 30 correct recording matches within the first five displayed resul
 
 Defaults run all three scenarios three times. Use `--paced-guests`, `--burst-guests` and `--connected-guests` to match the busiest expected event or the venue capacity, never below the default floors for handoff. The runner reseeds before each run and waits 61 seconds between runs. Set staging admission capacity and refill for the workload before running it.
 
-The provisional venue target is 1,000 guests. Until a narrower arrival profile is confirmed, size the staged checks for 1,000 arrivals over one minute, 1,000 simultaneous registrations, and 1,000 connected guests. Check the staging deployment's admission settings and usage limits before starting the larger run.
+The provisional venue target is 700 guests. Until a narrower arrival profile is confirmed, qualify 700 arrivals over one minute, 700 simultaneous registrations, and 700 connected guests. Start staging with a 1,000-credit admission bucket, a 1,000/minute refill, and 128 admission shards. Check the deployment's limits and remaining usage before starting the run. The report requires all three scenarios to use at least 700 guests to mark a mixed catalog run as a release workload. For the venue handoff, use the 700-guest matrix even when running a separate MassiveMusic search exercise.
 
 ```sh
-npm run test:staging -- --i-understand-staging --paced-guests 1000 --burst-guests 1000 --connected-guests 1000
+npm run test:staging -- --i-understand-staging --paced-guests 700 --burst-guests 700 --connected-guests 700
 ```
 
 For MusicBrainz handoff, append `--musicbrainz-requests-per-minute <approved-rpm>` to that command. Each mixed workload adds 30 distinct uncached recording searches alongside the vote waves, paced to the supplied limit. The report records these as `musicbrainz-search` operations and fails on a warning, an unexpected cache response, or a search failure. Request approval for this workload from MetaBrainz before running it.

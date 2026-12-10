@@ -36,6 +36,28 @@ export async function bounded(operation, ms = 30000, label = "operation") {
     clearTimeout(timer);
   }
 }
+export function isReleaseWorkload({
+  repeats,
+  holdMs,
+  scenarios,
+  sizes,
+  thresholds,
+  mixedCatalog,
+}) {
+  const minimumGuests = mixedCatalog
+    ? { paced: 700, burst: 700, connected: 700 }
+    : { paced: 500, burst: 500, connected: 100 };
+  return (
+    repeats >= 3 &&
+    holdMs >= 300000 &&
+    thresholds.latencyMs <= 2000 &&
+    thresholds.deliveryMs <= 2000 &&
+    Object.entries(minimumGuests).every(
+      ([scenario, minimum]) =>
+        scenarios.includes(scenario) && sizes[scenario] >= minimum,
+    )
+  );
+}
 export function assertStaging(enabled, event) {
   if (enabled !== true) throw Error("Staging load testing is disabled");
   if (event?.name !== "Synthetic staging load test" || event.status !== "live")

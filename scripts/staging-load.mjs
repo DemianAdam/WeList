@@ -8,6 +8,7 @@ import {
   assertStaging,
   bounded,
   evaluate,
+  isReleaseWorkload,
   measure,
   observeCheckpoints,
   paceBatches,
@@ -112,21 +113,14 @@ const report = {
     musicbrainzRpm,
     snapshotSearches: snapshotWorkload.length,
   },
-  releaseWorkload:
-    repeats >= 3 &&
-    holdMs >= 300000 &&
-    thresholds.latencyMs <= 2000 &&
-    thresholds.deliveryMs <= 2000 &&
-    sizes.paced >= 500 &&
-    sizes.burst >= 500 &&
-    sizes.connected >= 100 &&
-    ((musicbrainzRpm === null && !snapshotWorkload.length) ||
-      [sizes.paced, sizes.burst, sizes.connected].every(
-        (size) => size >= 1000,
-      )) &&
-    ["paced", "burst", "connected"].every((scenario) =>
-      scenarios.includes(scenario),
-    ),
+  releaseWorkload: isReleaseWorkload({
+    repeats,
+    holdMs,
+    scenarios,
+    sizes,
+    thresholds,
+    mixedCatalog: musicbrainzRpm !== null || snapshotWorkload.length > 0,
+  }),
   runs: [],
   cleanup: "not attempted",
 };

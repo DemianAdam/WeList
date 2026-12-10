@@ -5,6 +5,7 @@ import {
   assertStaging,
   bounded,
   evaluate,
+  isReleaseWorkload,
   measure,
   observeCheckpoints,
   paceBatches,
@@ -39,6 +40,25 @@ const valid = () => ({
   expectedObservations: 1,
 });
 describe("load runner acceptance", () => {
+  it("requires 700 guests in each scenario for a mixed catalog release workload", () => {
+    const workload = {
+      repeats: 3,
+      holdMs: 300000,
+      scenarios: ["paced", "burst", "connected"],
+      sizes: { paced: 700, burst: 700, connected: 700 },
+      thresholds: { latencyMs: 2000, deliveryMs: 2000 },
+      mixedCatalog: true,
+    };
+    expect(isReleaseWorkload(workload)).toBe(true);
+    for (const scenario of workload.scenarios) {
+      expect(
+        isReleaseWorkload({
+          ...workload,
+          sizes: { ...workload.sizes, [scenario]: 699 },
+        }),
+      ).toBe(false);
+    }
+  });
   it("uses the shared redacting recorder for registration diagnostics", async () => {
     const records = [];
     const operationId = "12345678-1234-4234-8234-123456789abc";
