@@ -63,7 +63,11 @@ sealed partial class CatalogDatabase(string databasePath, CatalogSupplement? sup
                         continue;
                     var track = new Recording(entry.MusicBrainzMbid?.ToString("D"), entry.Title, entry.Artist,
                         null, entry.MusicBrainzMbid is null ? entry.Id.ToString("D") : null);
-                    candidates.Add((track, Relevance(track, phrase), double.MaxValue));
+                    var relevance = Relevance(track, phrase);
+                    var precise = relevance >= 4 ||
+                        (relevance == 3 && phrase != string.Join(' ', Words(entry.Artist)));
+                    var native = candidates.Find(row => row.Track.RecordingId == track.RecordingId).Track;
+                    candidates.Add((native ?? track, relevance, precise ? double.MinValue : double.MaxValue));
                 }
             return candidates.OrderByDescending(row => row.Relevance)
                 .ThenBy(row => row.Score)
